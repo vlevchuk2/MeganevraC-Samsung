@@ -130,3 +130,11 @@
   - Live FOV: `393.04 ms` (`0.393 ms/frame`) → `150.20 ms` (`0.150 ms/frame`) (**2.62× faster**, **-61.8%**).
   - Pano 72-frame capture: `83.43 ms` (`1.159 ms/frame`) → `60.03 ms` (`0.834 ms/frame`) (**1.39× faster**, **-28.0%**).
   - Synthetic STMD/LGMD/FFI, Night Red monochrome, and 100% 360° Pano coverage assertions all passed with zero `-Wall -Wextra` warnings.
+
+## 12. MeganevraC-Samsung Refactored C-Core, Ping-Pong Luma & ASan/UBSan Fuzzing (`v2.5.3`)
+- **Refactored Core (`dragonfly_core.c`):** Integrated `lock_rgba8888_bitmap` (`ANDROID_BITMAP_FORMAT_RGBA_8888` + `stridePx` row-stride safety), `validate_yuv_planes()`, persistent `g_pano_tmp_rgb` buffer, `CamLutCache`, lock-free pixel loop (snapshotting `g_imu`/`g_params` before processing), and `fast_sigmoid()` without `sqrtf()`.
+- **Fixes Applied:** Restored escaped `"` quotes in `nativeGetImuJson` and replaced the 36 KB per-frame `memcpy(g_cam_prev_luma, g_cam_next_luma, ...)` with zero-copy ping-pong pointers.
+- **Sandbox Verification:**
+  - Live FOV (1,000 frames): `148.65 ms` (`0.149 ms/frame`) — **2.64× faster** than `v2.5.1` (`393.04 ms`).
+  - Pano 72-frame capture: `54.63 ms` (`0.759 ms/frame`) — **1.53× faster** than `v2.5.1` (`83.43 ms`).
+  - Passed 3,500+ randomized/adversarial ASan + UBSan fuzzer iterations and all STMD/LGMD/Night-Red/Pano functional assertions with zero `-Wall -Wextra` warnings.
