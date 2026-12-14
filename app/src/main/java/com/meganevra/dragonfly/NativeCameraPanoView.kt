@@ -14,9 +14,16 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.os.Process
 import android.os.SystemClock
+import android.util.Range
 import android.util.Size
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -105,6 +112,20 @@ class NativeCameraPanoView(
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
+    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val backFlashCameraId: String? by lazy {
+        try {
+            cameraManager.cameraIdList.firstOrNull { id ->
+                val ch = cameraManager.getCameraCharacteristics(id)
+                ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
+                    (ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
+            } ?: cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
     private val strobeThread = HandlerThread("MeganevraStrobe", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
     private val strobeHandler = Handler(strobeThread.looper)
     private val strobeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -270,7 +291,7 @@ class NativeCameraPanoView(
             setPadding(0, 0, px(8), 0)
         }
         sbStrobeHz = SeekBar(context).apply {
-            max = 19 // 1..20 Hz
+            max = 24 // 1..25 Hz
             progress = strobeHz - 1
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -509,8 +530,8 @@ class NativeCameraPanoView(
     private val strobeRunnable = object : Runnable {
         override fun run() {
             if (!isActive || torchMode != TorchMode.STROBE) return
-            val hz = strobeHz.coerceIn(1, 20)
-            val halfPeriodMs = (500.0 / hz).roundToLong().coerceAtLeast(25L)
+            val hz = strobeHz.coerceIn(1, 25)
+            val halfPeriodMs = (500.0 / hz).roundToLong().coerceAtLeast(2L)
             val now = SystemClock.uptimeMillis()
             if (nextStrobeUptimeMs <= 0L || now - nextStrobeUptimeMs > halfPeriodMs * 2L) {
                 nextStrobeUptimeMs = now + halfPeriodMs
@@ -519,16 +540,13 @@ class NativeCameraPanoView(
             }
             strobeHandler.postAtTime(this, nextStrobeUptimeMs)
 
+            val camId = backFlashCameraId ?: return
             if (torchInFlight.compareAndSet(false, true)) {
-                strobeStateOn = !strobeStateOn
                 try {
-                    val fut = boundCamera?.cameraControl?.enableTorch(strobeStateOn)
-                    if (fut != null) {
-                        fut.addListener({ torchInFlight.set(false) }, strobeExecutor)
-                    } else {
-                        torchInFlight.set(false)
-                    }
+                    strobeStateOn = !strobeStateOn
+                    cameraManager.setTorchMode(camId, strobeStateOn)
                 } catch (_: Exception) {
+                } finally {
                     torchInFlight.set(false)
                 }
             }
@@ -536,31 +554,51 @@ class NativeCameraPanoView(
     }
 
     fun setTorchMode(mode: TorchMode) {
+        val prevMode = torchMode
         strobeHandler.removeCallbacks(strobeRunnable)
         nextStrobeUptimeMs = 0L
         torchInFlight.set(false)
         torchMode = mode
         strobeStateOn = false
         val cam = boundCamera
-        if (mode != TorchMode.OFF && cam != null && !cam.cameraInfo.hasFlashUnit()) {
+        val hasFlash = (cam?.cameraInfo?.hasFlashUnit() == true) || (backFlashCameraId != null)
+        if (mode != TorchMode.OFF && !hasFlash) {
             torchMode = TorchMode.OFF
             Toast.makeText(context, "Спалах на цій камері недоступний", Toast.LENGTH_SHORT).show()
         }
         when (torchMode) {
             TorchMode.OFF -> {
-                try { cam?.cameraControl?.enableTorch(false) } catch (_: Exception) {}
+                strobeHandler.post {
+                    try { backFlashCameraId?.let { cameraManager.setTorchMode(it, false) } } catch (_: Exception) {}
+                }
+                if (prevMode == TorchMode.STROBE && isActive) {
+                    startCameraIfPermitted()
+                } else {
+                    try { cam?.cameraControl?.enableTorch(false) } catch (_: Exception) {}
+                }
                 btnTorch.text = "Ліхтар: OFF"
                 strobeRow.visibility = View.GONE
             }
             TorchMode.TORCH -> {
-                try { cam?.cameraControl?.enableTorch(true) } catch (_: Exception) {}
+                strobeHandler.post {
+                    try { backFlashCameraId?.let { cameraManager.setTorchMode(it, false) } } catch (_: Exception) {}
+                }
+                if (prevMode == TorchMode.STROBE && isActive) {
+                    startCameraIfPermitted()
+                } else {
+                    try { cam?.cameraControl?.enableTorch(true) } catch (_: Exception) {}
+                }
                 btnTorch.text = "Ліхтар: СВІТЛО"
                 strobeRow.visibility = View.GONE
             }
             TorchMode.STROBE -> {
+                // Release CameraX session so CameraManager.setTorchMode runs at 25+ Hz without CAMERA_IN_USE
+                boundCamera = null
+                try { cameraProvider?.unbindAll() } catch (_: Exception) {}
                 btnTorch.text = "Ліхтар: СТРОБ"
                 strobeRow.visibility = View.VISIBLE
-                strobeHandler.post(strobeRunnable)
+                tvPanoStatus.text = "СТРОБ $strobeHz Hz (Direct Torch — камера на паузі)"
+                strobeHandler.postDelayed(strobeRunnable, 60L)
             }
         }
         onLogTrace("NativeTorch", "mode_changed", torchMode.name)
@@ -635,8 +673,9 @@ class NativeCameraPanoView(
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     fun startCameraIfPermitted() {
-        if (!isActive) return
+        if (!isActive || torchMode == TorchMode.STROBE) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             onRequestCameraPermission()
             return
@@ -644,6 +683,7 @@ class NativeCameraPanoView(
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
+                if (!isActive || torchMode == TorchMode.STROBE) return@addListener
                 val provider = future.get()
                 cameraProvider = provider
                 val resSelector = ResolutionSelector.Builder()
@@ -655,18 +695,42 @@ class NativeCameraPanoView(
                         )
                     )
                     .build()
-                val analysis = ImageAnalysis.Builder()
+                val analysisBuilder = ImageAnalysis.Builder()
                     .setResolutionSelector(resSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                    .build()
+
+                // Lock fixed 30 FPS & continuous video AF when supported to prevent low-light 15 FPS drops
+                try {
+                    val camId = backFlashCameraId ?: cameraManager.cameraIdList.firstOrNull { id ->
+                        cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                    }
+                    val ranges = camId?.let {
+                        cameraManager.getCameraCharacteristics(it).get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                    }
+                    val fixed30 = ranges?.filter { it.lower == it.upper && it.upper <= 30 }?.maxByOrNull { it.upper }
+                    val ext = Camera2Interop.Extender(analysisBuilder)
+                    if (fixed30 != null) {
+                        ext.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fixed30)
+                    }
+                    ext.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                    )
+                } catch (_: Exception) {}
+
+                val analysis = analysisBuilder.build()
 
                 analysis.setAnalyzer(cameraExecutor) { image ->
                     processFrame(image)
                 }
 
                 provider.unbindAll()
-                boundCamera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+                val cam = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+                boundCamera = cam
+                if (torchMode == TorchMode.TORCH) {
+                    try { cam.cameraControl.enableTorch(true) } catch (_: Exception) {}
+                }
                 onLogTrace("NativeCameraX", "camera_started", "YUV_420_888 -> C")
             } catch (e: Exception) {
                 onLogTrace("NativeCameraX", "camera_error", e.message ?: "error")
