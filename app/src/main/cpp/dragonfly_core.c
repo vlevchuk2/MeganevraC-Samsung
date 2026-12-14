@@ -1,0 +1,994 @@
+#include <android/bitmap.h>
+#include <jni.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define GRID_COLS 12
+#define GRID_ROWS 8
+#define GRID_SIZE (GRID_COLS * GRID_ROWS)
+#define RAD_TO_DEG 57.29577951308232f
+
+#define CAM_W 240
+#define CAM_H 150
+#define PANO_W 1440
+#define PANO_H 480
+#define PANO_PIX (PANO_W * PANO_H)
+#define PANO_FW 320
+#define PANO_FH 200
+
+#if defined(__GNUC__) || defined(__clang__)
+#define CACHE_ALIGN64 __attribute__((aligned(64)))
+#define LIKELY(x) __builtin_expect(!!(x), 1)
+#define UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define CACHE_ALIGN64
+#define LIKELY(x) (x)
+#define UNLIKELY(x) (x)
+#endif
+
+typedef struct {
+    float gx, gy, gz, gyroMag;
+    float mx, my, mz, magNorm;
+    float ax, ay, az, accMag;
+    float yaw, pitch, roll;
+    int32_t gyroCount;
+    int32_t magCount;
+    int32_t accCount;
+    int32_t rotCount;
+    int64_t lastTsMs;
+} ImuState;
+
+static ImuState g_imu = {0};
+static int32_t CACHE_ALIGN64 g_prev_hits[GRID_SIZE] = {0};
+static int32_t g_prev_baseline = 0;
+static uint8_t CACHE_ALIGN64 g_lgmd_streak[GRID_SIZE] = {0};
+static uint8_t CACHE_ALIGN64 g_cam_prev_luma[CAM_W * CAM_H] = {0};
+static int32_t g_cam_has_prev = 0;
+static float g_cam_prev_mean_luma = 128.0f;
+static pthread_mutex_t g_state_lock = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct {
+    float lumaDiffThresh;
+    int32_t stmdMinHits;
+    float stmdMinScore;
+    float stmdFfiHoldScore;
+    int32_t lgmdMinHits;
+    int32_t lgmdMinGrowth;
+    int32_t lgmdFfiHoldHits;
+    int32_t lgmdFfiHoldGrowth;
+    int32_t lgmdStreakReq;
+    float gyroFfiThresh;
+    float accFfiThresh;
+    float uvFeatherPx;
+} DetectorParams;
+
+static DetectorParams g_params = {
+    32.0f, // lumaDiffThresh
+    3,     // stmdMinHits
+    4.0f,  // stmdMinScore
+    7.0f,  // stmdFfiHoldScore
+    6,     // lgmdMinHits
+    4,     // lgmdMinGrowth
+    11,    // lgmdFfiHoldHits
+    6,     // lgmdFfiHoldGrowth
+    2,     // lgmdStreakReq
+    0.25f, // gyroFfiThresh
+    1.05f, // accFfiThresh
+    16.0f  // uvFeatherPx
+};
+
+// Native 360 Panorama Accumulators (allocated lazily)
+static float* g_pano_r = NULL;
+static float* g_pano_g = NULL;
+static float* g_pano_b = NULL;
+static float* g_pano_w = NULL;
+static uint8_t* g_pano_tmp_r = NULL;
+static uint8_t* g_pano_tmp_g = NULL;
+static uint8_t* g_pano_tmp_b = NULL;
+static uint8_t g_deg_covered[360] = {0};
+static int32_t g_pano_frames = 0;
+static pthread_mutex_t g_pano_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static float clampf(float v, float lo, float hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static uint8_t clamp_u8(float v) {
+    if (v <= 0.0f) return 0;
+    if (v >= 255.0f) return 255;
+    return (uint8_t)v;
+}
+
+static inline float fast_sigmoid(float x) {
+    return 0.5f + 0.5f * x / sqrtf(3.0f + x * x);
+}
+
+static int ensure_pano_buffers(void) {
+    if (g_pano_r && g_pano_g && g_pano_b && g_pano_w &&
+        g_pano_tmp_r && g_pano_tmp_g && g_pano_tmp_b) return 1;
+    if (!g_pano_r) g_pano_r = (float*)calloc(PANO_PIX, sizeof(float));
+    if (!g_pano_g) g_pano_g = (float*)calloc(PANO_PIX, sizeof(float));
+    if (!g_pano_b) g_pano_b = (float*)calloc(PANO_PIX, sizeof(float));
+    if (!g_pano_w) g_pano_w = (float*)calloc(PANO_PIX, sizeof(float));
+    if (!g_pano_tmp_r) g_pano_tmp_r = (uint8_t*)malloc(PANO_FW * PANO_FH);
+    if (!g_pano_tmp_g) g_pano_tmp_g = (uint8_t*)malloc(PANO_FW * PANO_FH);
+    if (!g_pano_tmp_b) g_pano_tmp_b = (uint8_t*)malloc(PANO_FW * PANO_FH);
+    return (g_pano_r && g_pano_g && g_pano_b && g_pano_w &&
+            g_pano_tmp_r && g_pano_tmp_g && g_pano_tmp_b) ? 1 : 0;
+}
+
+// Internal locked motion grid processor shared by WebView bridge and Native CameraX pipeline
+static void process_motion_grid_locked(
+        const int32_t hits[GRID_SIZE], int32_t useLptcFfi, int32_t useLgmd, int32_t out[15]) {
+    if (!useLgmd || !useLptcFfi) {
+        memset(g_lgmd_streak, 0, sizeof(g_lgmd_streak));
+    }
+
+    int32_t stmdMinH = g_params.stmdMinHits > 0 ? g_params.stmdMinHits : 1;
+    int32_t sorted[GRID_SIZE];
+    int32_t activeCells = 0;
+    for (int i = 0; i < GRID_SIZE; i++) {
+        sorted[i] = hits[i];
+        if (hits[i] >= stmdMinH) activeCells++;
+    }
+    for (int i = 1; i < GRID_SIZE; i++) {
+        int32_t key = sorted[i];
+        int j = i - 1;
+        while (j >= 0 && sorted[j] > key) {
+            sorted[j + 1] = sorted[j];
+            j--;
+        }
+        sorted[j + 1] = key;
+    }
+
+    int32_t globalBaseline = sorted[(int)(GRID_SIZE * 0.55f)];
+    float activeFrac = (float)activeCells / (float)GRID_SIZE;
+    int32_t imuMotionHigh = (g_imu.gyroMag > g_params.gyroFfiThresh) || (g_imu.accMag > g_params.accFfiThresh);
+    int32_t wideFieldMotion = (activeFrac > 0.28f) || (globalBaseline >= stmdMinH);
+    int32_t ffiHold = (useLptcFfi && (imuMotionHigh || wideFieldMotion)) ? 1 : 0;
+
+    int32_t stmdIdx[4] = {-1, -1, -1, -1};
+    float stmdScore[4] = {0};
+    int32_t stmdCount = 0;
+
+    for (int i = 0; i < GRID_SIZE; i++) {
+        int32_t raw = hits[i];
+        if (raw < stmdMinH) continue;
+
+        float score = (float)raw;
+        if (useLptcFfi) {
+            int gx = i % GRID_COLS;
+            int gy = i / GRID_COLS;
+            int hotNeighbors = 0;
+            float thresh = raw * 0.65f;
+            if (gx > 0 && hits[i - 1] >= thresh) hotNeighbors++;
+            if (gx < GRID_COLS - 1 && hits[i + 1] >= thresh) hotNeighbors++;
+            if (gy > 0 && hits[i - GRID_COLS] >= thresh) hotNeighbors++;
+            if (gy < GRID_ROWS - 1 && hits[i + GRID_COLS] >= thresh) hotNeighbors++;
+
+            float netScore = (float)raw - (float)globalBaseline * 1.1f;
+            score = (hotNeighbors >= 3) ? (netScore * 0.35f) : netScore;
+            if (score < (ffiHold ? g_params.stmdFfiHoldScore : g_params.stmdMinScore)) continue;
+        }
+
+        for (int k = 0; k < 4; k++) {
+            if (k >= stmdCount || score > stmdScore[k]) {
+                for (int m = 3; m > k; m--) {
+                    stmdIdx[m] = stmdIdx[m - 1];
+                    stmdScore[m] = stmdScore[m - 1];
+                }
+                stmdIdx[k] = i;
+                stmdScore[k] = score;
+                if (stmdCount < 4) stmdCount++;
+                break;
+            }
+        }
+    }
+
+    int32_t lgmdIdx[2] = {-1, -1};
+    int32_t lgmdScore[2] = {0};
+    int32_t lgmdCount = 0;
+
+    if (useLgmd) {
+        int32_t baseGrowth = globalBaseline - g_prev_baseline;
+        if (baseGrowth < 0) baseGrowth = 0;
+
+        for (int i = 0; i < GRID_SIZE; i++) {
+            int32_t growth = hits[i] - g_prev_hits[i];
+            if (!useLptcFfi) {
+                if (hits[i] >= 8 && growth >= 5) {
+                    for (int k = 0; k < 2; k++) {
+                        if (k >= lgmdCount || growth > lgmdScore[k]) {
+                            if (k == 0 && lgmdCount > 0) {
+                                lgmdIdx[1] = lgmdIdx[0];
+                                lgmdScore[1] = lgmdScore[0];
+                            }
+                            lgmdIdx[k] = i;
+                            lgmdScore[k] = growth;
+                            if (lgmdCount < 2) lgmdCount++;
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+
+            int32_t netHit = hits[i] - globalBaseline;
+            int32_t netGrowth = growth - baseGrowth;
+            int32_t minHit = ffiHold ? g_params.lgmdFfiHoldHits : g_params.lgmdMinHits;
+            int32_t minGrowth = ffiHold ? g_params.lgmdFfiHoldGrowth : g_params.lgmdMinGrowth;
+            int32_t streakReq = g_params.lgmdStreakReq > 0 ? g_params.lgmdStreakReq : 1;
+
+            if (netHit >= minHit && netGrowth >= minGrowth) {
+                if (g_lgmd_streak[i] < 10) g_lgmd_streak[i]++;
+                if (g_lgmd_streak[i] >= streakReq) {
+                    for (int k = 0; k < 2; k++) {
+                        if (k >= lgmdCount || netGrowth > lgmdScore[k]) {
+                            if (k == 0 && lgmdCount > 0) {
+                                lgmdIdx[1] = lgmdIdx[0];
+                                lgmdScore[1] = lgmdScore[0];
+                            }
+                            lgmdIdx[k] = i;
+                            lgmdScore[k] = netGrowth;
+                            if (lgmdCount < 2) lgmdCount++;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                g_lgmd_streak[i] = 0;
+            }
+        }
+    }
+
+    memcpy(g_prev_hits, hits, sizeof(g_prev_hits));
+    g_prev_baseline = globalBaseline;
+
+    out[0] = ffiHold;
+    out[1] = stmdCount;
+    out[2] = lgmdCount;
+    for (int k = 0; k < 4; k++) {
+        out[3 + k * 2] = stmdIdx[k];
+        out[4 + k * 2] = (int32_t)stmdScore[k];
+    }
+    for (int k = 0; k < 2; k++) {
+        out[11 + k * 2] = lgmdIdx[k];
+        out[12 + k * 2] = lgmdScore[k];
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeUpdateGyro(
+        JNIEnv* env, jobject thiz, jfloat gx, jfloat gy, jfloat gz, jlong tsMs) {
+    (void)env; (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    g_imu.gx = gx; g_imu.gy = gy; g_imu.gz = gz;
+    g_imu.gyroMag = sqrtf(gx * gx + gy * gy + gz * gz);
+    g_imu.gyroCount++;
+    g_imu.lastTsMs = (int64_t)tsMs;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeUpdateMag(
+        JNIEnv* env, jobject thiz, jfloat mx, jfloat my, jfloat mz, jlong tsMs) {
+    (void)env; (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    g_imu.mx = mx; g_imu.my = my; g_imu.mz = mz;
+    g_imu.magNorm = sqrtf(mx * mx + my * my + mz * mz);
+    g_imu.magCount++;
+    g_imu.lastTsMs = (int64_t)tsMs;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeUpdateLinAcc(
+        JNIEnv* env, jobject thiz, jfloat ax, jfloat ay, jfloat az, jlong tsMs) {
+    (void)env; (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    g_imu.ax = ax; g_imu.ay = ay; g_imu.az = az;
+    g_imu.accMag = sqrtf(ax * ax + ay * ay + az * az);
+    g_imu.accCount++;
+    g_imu.lastTsMs = (int64_t)tsMs;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeUpdateRotVec(
+        JNIEnv* env, jobject thiz, jfloat x, jfloat y, jfloat z, jfloat w, jlong tsMs) {
+    (void)env; (void)thiz;
+    float norm = sqrtf(x * x + y * y + z * z + w * w);
+    if (norm > 1e-6f) {
+        float inv = 1.0f / norm;
+        x *= inv; y *= inv; z *= inv; w *= inv;
+    }
+    float R1 = 2.0f * (x * y - w * z);
+    float R4 = 1.0f - 2.0f * (x * x + z * z);
+    float R6 = 2.0f * (x * z - w * y);
+    float R7 = 2.0f * (y * z + w * x);
+    float R8 = 1.0f - 2.0f * (x * x + y * y);
+
+    float azimuthRad = atan2f(R1, R4);
+    float pitchRad = asinf(clampf(-R7, -1.0f, 1.0f));
+    float rollRad = atan2f(-R6, R8);
+    float yawDeg = fmodf(azimuthRad * RAD_TO_DEG + 360.0f, 360.0f);
+
+    pthread_mutex_lock(&g_state_lock);
+    g_imu.yaw = yawDeg;
+    g_imu.pitch = clampf(pitchRad * RAD_TO_DEG, -85.0f, 85.0f);
+    g_imu.roll = clampf(rollRad * RAD_TO_DEG, -85.0f, 85.0f);
+    g_imu.rotCount++;
+    g_imu.lastTsMs = (int64_t)tsMs;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeGetImuJson(JNIEnv* env, jobject thiz) {
+    (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    ImuState snapshot = g_imu;
+    pthread_mutex_unlock(&g_state_lock);
+
+    char buf[512];
+    snprintf(
+        buf, sizeof(buf),
+        "{\"gx\":%.4f,\"gy\":%.4f,\"gz\":%.4f,\"gyroMag\":%.4f,"
+        "\"mx\":%.2f,\"my\":%.2f,\"mz\":%.2f,\"magNorm\":%.2f,"
+        "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"accMag\":%.3f,"
+        "\"yaw\":%.2f,\"pitch\":%.2f,\"roll\":%.2f,"
+        "\"gyroCount\":%d,\"magCount\":%d,\"accCount\":%d,\"rotCount\":%d,\"ts\":%lld}",
+        snapshot.gx, snapshot.gy, snapshot.gz, snapshot.gyroMag,
+        snapshot.mx, snapshot.my, snapshot.mz, snapshot.magNorm,
+        snapshot.ax, snapshot.ay, snapshot.az, snapshot.accMag,
+        snapshot.yaw, snapshot.pitch, snapshot.roll,
+        snapshot.gyroCount, snapshot.magCount, snapshot.accCount, snapshot.rotCount,
+        (long long)snapshot.lastTsMs
+    );
+    return (*env)->NewStringUTF(env, buf);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeProcessMotionGrid(
+        JNIEnv* env, jobject thiz, jintArray cellHits96, jint useLptcFfi, jint useLgmd) {
+    (void)thiz;
+    jint hits[GRID_SIZE];
+    jint out[15] = {0};
+
+    jsize len = (*env)->GetArrayLength(env, cellHits96);
+    if (len >= GRID_SIZE) {
+        (*env)->GetIntArrayRegion(env, cellHits96, 0, GRID_SIZE, hits);
+        pthread_mutex_lock(&g_state_lock);
+        process_motion_grid_locked(hits, useLptcFfi, useLgmd, out);
+        pthread_mutex_unlock(&g_state_lock);
+    }
+
+    jintArray res = (*env)->NewIntArray(env, 15);
+    if (res != NULL) (*env)->SetIntArrayRegion(env, res, 0, 15, out);
+    return res;
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeResetMotionGrid(JNIEnv* env, jobject thiz) {
+    (void)env; (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    memset(g_prev_hits, 0, sizeof(g_prev_hits));
+    memset(g_lgmd_streak, 0, sizeof(g_lgmd_streak));
+    g_prev_baseline = 0;
+    g_cam_has_prev = 0;
+    g_cam_prev_mean_luma = 128.0f;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+// =========================================================================
+// STAGE 2: Zero-WebView Native CameraX YUV -> C -> Bitmap + C 360 Panorama
+// =========================================================================
+
+static void apply_dragonfly_spectral(
+        float r, float g, float b, float dorsalWeight, int useUv,
+        float* nr, float* ng, float* nb) {
+    float vr = r * 1.06f;
+    float vg = g * 1.20f;
+    float vb = b * 0.86f;
+    if (!useUv || dorsalWeight <= 0.005f) {
+        *nr = vr;
+        *ng = vg;
+        *nb = vb;
+        return;
+    }
+    float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+    float uvOpp = clampf((b - 0.5f * (r + g)) * 1.45f, -36.0f, 85.0f);
+    float preyContrast = 0.72f + 0.42f * fast_sigmoid((lum - 110.0f) * (1.0f / 28.0f));
+    float dr = clampf((lum * 0.58f + r * 0.25f - uvOpp * 0.20f) * preyContrast, 0.0f, 255.0f);
+    float dg = clampf((lum * 0.68f + g * 0.25f + uvOpp * 0.12f) * preyContrast, 0.0f, 255.0f);
+    float db = clampf((lum * 0.85f + b * 0.30f + uvOpp * 0.65f) * preyContrast, 0.0f, 255.0f);
+
+    float w = clampf(dorsalWeight, 0.0f, 1.0f);
+    float vw = 1.0f - w;
+    *nr = dr * w + vr * vw;
+    *ng = dg * w + vg * vw;
+    *nb = db * w + vb * vw;
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeSetDetectorParams(
+        JNIEnv* env, jobject thiz, jfloatArray params12) {
+    (void)thiz;
+    if (!params12 || (*env)->GetArrayLength(env, params12) < 12) return;
+    jfloat buf[12];
+    (*env)->GetFloatArrayRegion(env, params12, 0, 12, buf);
+    pthread_mutex_lock(&g_state_lock);
+    g_params.lumaDiffThresh = clampf(buf[0], 8.0f, 90.0f);
+    g_params.stmdMinHits = (int32_t)clampf(buf[1], 1.0f, 20.0f);
+    g_params.stmdMinScore = clampf(buf[2], 1.0f, 30.0f);
+    g_params.stmdFfiHoldScore = clampf(buf[3], 1.0f, 35.0f);
+    g_params.lgmdMinHits = (int32_t)clampf(buf[4], 2.0f, 35.0f);
+    g_params.lgmdMinGrowth = (int32_t)clampf(buf[5], 1.0f, 25.0f);
+    g_params.lgmdFfiHoldHits = (int32_t)clampf(buf[6], 3.0f, 40.0f);
+    g_params.lgmdFfiHoldGrowth = (int32_t)clampf(buf[7], 1.0f, 30.0f);
+    g_params.lgmdStreakReq = (int32_t)clampf(buf[8], 1.0f, 6.0f);
+    g_params.gyroFfiThresh = clampf(buf[9], 0.05f, 2.0f);
+    g_params.accFfiThresh = clampf(buf[10], 0.2f, 5.0f);
+    g_params.uvFeatherPx = clampf(buf[11], 1.0f, 48.0f);
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeGetDetectorParams(JNIEnv* env, jobject thiz) {
+    (void)thiz;
+    jfloat buf[12];
+    pthread_mutex_lock(&g_state_lock);
+    buf[0] = g_params.lumaDiffThresh;
+    buf[1] = (float)g_params.stmdMinHits;
+    buf[2] = g_params.stmdMinScore;
+    buf[3] = g_params.stmdFfiHoldScore;
+    buf[4] = (float)g_params.lgmdMinHits;
+    buf[5] = (float)g_params.lgmdMinGrowth;
+    buf[6] = (float)g_params.lgmdFfiHoldHits;
+    buf[7] = (float)g_params.lgmdFfiHoldGrowth;
+    buf[8] = (float)g_params.lgmdStreakReq;
+    buf[9] = g_params.gyroFfiThresh;
+    buf[10] = g_params.accFfiThresh;
+    buf[11] = g_params.uvFeatherPx;
+    pthread_mutex_unlock(&g_state_lock);
+    jfloatArray res = (*env)->NewFloatArray(env, 12);
+    if (res) (*env)->SetFloatArrayRegion(env, res, 0, 12, buf);
+    return res;
+}
+
+static inline void build_yuv_luts(
+        int srcW, int srcH, int yStride, int uvStride, int uvPixStride,
+        int rotDeg, int outW, int outH,
+        int* xYOff, int* xUvOff, int* yYOff, int* yUvOff) {
+    const float invOutW = (outW > 1) ? (1.0f / (float)(outW - 1)) : 0.0f;
+    const float invOutH = (outH > 1) ? (1.0f / (float)(outH - 1)) : 0.0f;
+    const float fSrcW1 = (float)(srcW - 1);
+    const float fSrcH1 = (float)(srcH - 1);
+
+    if (rotDeg == 90 || rotDeg == 270) {
+        for (int x = 0; x < outW; x++) {
+            float u = (float)x * invOutW;
+            float sv = (rotDeg == 90) ? (1.0f - u) : u;
+            int sy = (int)(sv * fSrcH1);
+            if (sy < 0) sy = 0; else if (sy >= srcH) sy = srcH - 1;
+            xYOff[x] = sy * yStride;
+            xUvOff[x] = (sy >> 1) * uvStride;
+        }
+        for (int y = 0; y < outH; y++) {
+            float v = (float)y * invOutH;
+            float su = (rotDeg == 90) ? v : (1.0f - v);
+            int sx = (int)(su * fSrcW1);
+            if (sx < 0) sx = 0; else if (sx >= srcW) sx = srcW - 1;
+            yYOff[y] = sx;
+            yUvOff[y] = (sx >> 1) * uvPixStride;
+        }
+    } else {
+        for (int x = 0; x < outW; x++) {
+            float u = (float)x * invOutW;
+            float su = (rotDeg == 180) ? (1.0f - u) : u;
+            int sx = (int)(su * fSrcW1);
+            if (sx < 0) sx = 0; else if (sx >= srcW) sx = srcW - 1;
+            xYOff[x] = sx;
+            xUvOff[x] = (sx >> 1) * uvPixStride;
+        }
+        for (int y = 0; y < outH; y++) {
+            float v = (float)y * invOutH;
+            float sv = (rotDeg == 180) ? (1.0f - v) : v;
+            int sy = (int)(sv * fSrcH1);
+            if (sy < 0) sy = 0; else if (sy >= srcH) sy = srcH - 1;
+            yYOff[y] = sy * yStride;
+            yUvOff[y] = (sy >> 1) * uvStride;
+        }
+    }
+}
+
+static inline void yuv_to_rgb_q10(
+        uint8_t Y, int U, int V,
+        int32_t* rOut, int32_t* gOut, int32_t* bOut) {
+    int y10 = ((int)Y << 10) + 512;
+    int r = (y10 + 1436 * V) >> 10;
+    int g = (y10 - 352 * U - 731 * V) >> 10;
+    int b = (y10 + 1815 * U) >> 10;
+    *rOut = r < 0 ? 0 : (r > 255 ? 255 : r);
+    *gOut = g < 0 ? 0 : (g > 255 ? 255 : g);
+    *bOut = b < 0 ? 0 : (b > 255 ? 255 : b);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
+        JNIEnv* env, jobject thiz,
+        jobject yBuf, jobject uBuf, jobject vBuf,
+        jint srcW, jint srcH, jint yStride, jint uvStride, jint uvPixStride,
+        jint rotDeg, jobject outBitmap, jint flags) {
+    (void)thiz;
+    jint out[16] = {0};
+    const uint8_t* yPtr = (const uint8_t*)(*env)->GetDirectBufferAddress(env, yBuf);
+    const uint8_t* uPtr = (const uint8_t*)(*env)->GetDirectBufferAddress(env, uBuf);
+    const uint8_t* vPtr = (const uint8_t*)(*env)->GetDirectBufferAddress(env, vBuf);
+    jlong yCap = (*env)->GetDirectBufferCapacity(env, yBuf);
+    jlong uCap = (*env)->GetDirectBufferCapacity(env, uBuf);
+    jlong vCap = (*env)->GetDirectBufferCapacity(env, vBuf);
+    jlong minY = (srcW >= 2 && srcH >= 2 && yStride >= srcW) ? ((jlong)(srcH - 1) * yStride + srcW) : 1;
+    jlong minUv = (srcW >= 2 && srcH >= 2 && uvStride >= 1 && uvPixStride >= 1)
+        ? ((jlong)((srcH - 1) >> 1) * uvStride + ((srcW - 1) >> 1) * uvPixStride + 1) : 1;
+    if (UNLIKELY(!yPtr || !uPtr || !vPtr || srcW < 2 || srcH < 2 || yStride < srcW ||
+        uvStride < 1 || uvPixStride < 1 || yCap < minY || uCap < minUv || vCap < minUv)) {
+        jintArray res = (*env)->NewIntArray(env, 16);
+        if (res) (*env)->SetIntArrayRegion(env, res, 0, 16, out);
+        return res;
+    }
+
+    AndroidBitmapInfo info;
+    void* pixels = NULL;
+    if (UNLIKELY(AndroidBitmap_getInfo(env, outBitmap, &info) < 0 ||
+        AndroidBitmap_lockPixels(env, outBitmap, &pixels) < 0)) {
+        jintArray res = (*env)->NewIntArray(env, 16);
+        if (res) (*env)->SetIntArrayRegion(env, res, 0, 16, out);
+        return res;
+    }
+
+    int outW = (int)info.width;
+    int outH = (int)info.height;
+    int useUv = (flags & 1) != 0;
+    int useMosaic = (flags & 2) != 0;
+    int useMotion = (flags & 4) != 0;
+    int useOcelli = (flags & 8) != 0;
+    int useLptcFfi = (flags & 16) != 0;
+    int useLgmd = (flags & 32) != 0;
+    int useNightRed = (flags & 64) != 0;
+
+    int lutW = outW <= 512 ? outW : 512;
+    int lutH = outH <= 512 ? outH : 512;
+    int xYOff[512], xUvOff[512], yYOff[512], yUvOff[512];
+    build_yuv_luts(srcW, srcH, yStride, uvStride, uvPixStride, rotDeg, lutW, lutH,
+                   xYOff, xUvOff, yYOff, yUvOff);
+
+    pthread_mutex_lock(&g_state_lock);
+    float pitch = clampf(g_imu.pitch, -45.0f, 45.0f);
+    float roll = clampf(g_imu.roll, -45.0f, 45.0f);
+    float rollRad = useOcelli ? (-roll * 0.01745329f) : 0.0f;
+    float sinR = sinf(rollRad);
+    float cosR = cosf(rollRad);
+    float horizonY = useOcelli ? ((float)outH * 0.5f + (pitch / 45.0f) * ((float)outH * 0.35f)) : ((float)outH * 0.5f);
+
+    int32_t cellHits[GRID_SIZE] = {0};
+    uint32_t* argb = (uint32_t*)pixels;
+    int step = useMosaic ? 3 : 1;
+    int64_t lumaSum = 0;
+    int32_t lumaSamples = 0;
+    float prevMean = g_cam_prev_mean_luma;
+    float diffThresh = g_params.lumaDiffThresh;
+    float invFeatherPx = 1.0f / (g_params.uvFeatherPx > 1.0f ? g_params.uvFeatherPx : 1.0f);
+    float halfOutW = (float)outW * 0.5f;
+    int hasPrev = g_cam_has_prev;
+
+    for (int oy = 0; oy < lutH; oy += step) {
+        int cy = oy + (step >> 1);
+        if (cy >= lutH) cy = lutH - 1;
+        float rowCosR = ((float)cy - horizonY) * cosR;
+        int gy = (cy * GRID_ROWS) / outH;
+        if (gy >= GRID_ROWS) gy = GRID_ROWS - 1;
+        int gyBase = gy * GRID_COLS;
+        int cyRowBase = cy * CAM_W;
+
+        int ym1 = cy > 0 ? cy - 1 : 0;
+        int yp1 = cy + 1 < lutH ? cy + 1 : lutH - 1;
+        int rowYc = yYOff[cy], rowUVc = yUvOff[cy];
+        int rowYm = yYOff[ym1], rowUVm = yUvOff[ym1];
+        int rowYp = yYOff[yp1], rowUVp = yUvOff[yp1];
+
+        for (int ox = 0; ox < lutW; ox += step) {
+            int cx = ox + (step >> 1);
+            if (cx >= lutW) cx = lutW - 1;
+
+            float rAvg, gAvg, bAvg, yAvg;
+            if (useMosaic) {
+                int xm1 = cx > 0 ? cx - 1 : 0;
+                int xp1 = cx + 1 < lutW ? cx + 1 : lutW - 1;
+                int colXc = xYOff[cx], colUVc = xUvOff[cx];
+                int colXm = xYOff[xm1], colUVm = xUvOff[xm1];
+                int colXp = xYOff[xp1], colUVp = xUvOff[xp1];
+
+                int32_t sr, sg, sb;
+                uint8_t yc = yPtr[rowYc + colXc];
+                int uvc = rowUVc + colUVc;
+                yuv_to_rgb_q10(yc, (int)uPtr[uvc] - 128, (int)vPtr[uvc] - 128, &sr, &sg, &sb);
+                int32_t rSum = sr * 8, gSum = sg * 8, bSum = sb * 8, ySum = (int32_t)yc * 8;
+
+                const int rYs[4] = {rowYm, rowYm, rowYp, rowYp};
+                const int rUVs[4] = {rowUVm, rowUVm, rowUVp, rowUVp};
+                const int cXs[4] = {colXm, colXp, colXm, colXp};
+                const int cUVs[4] = {colUVm, colUVp, colUVm, colUVp};
+                for (int t = 0; t < 4; t++) {
+                    uint8_t yt = yPtr[rYs[t] + cXs[t]];
+                    int uvt = rUVs[t] + cUVs[t];
+                    yuv_to_rgb_q10(yt, (int)uPtr[uvt] - 128, (int)vPtr[uvt] - 128, &sr, &sg, &sb);
+                    rSum += sr * 3;
+                    gSum += sg * 3;
+                    bSum += sb * 3;
+                    ySum += (int32_t)yt * 3;
+                }
+                rAvg = (float)rSum * 0.05f;
+                gAvg = (float)gSum * 0.05f;
+                bAvg = (float)bSum * 0.05f;
+                yAvg = (float)ySum * 0.05f;
+            } else {
+                uint8_t yc = yPtr[rowYc + xYOff[cx]];
+                int uvc = rowUVc + xUvOff[cx];
+                int32_t sr, sg, sb;
+                yuv_to_rgb_q10(yc, (int)uPtr[uvc] - 128, (int)vPtr[uvc] - 128, &sr, &sg, &sb);
+                rAvg = (float)sr; gAvg = (float)sg; bAvg = (float)sb; yAvg = (float)yc;
+            }
+
+            uint8_t luma = clamp_u8(yAvg);
+            float signedDist = ((float)cx - halfOutW) * sinR + rowCosR;
+            float dorsalW = fast_sigmoid(-signedDist * invFeatherPx);
+
+            float nr, ng, nb;
+            apply_dragonfly_spectral(rAvg, gAvg, bAvg, dorsalW, useUv, &nr, &ng, &nb);
+
+            if (useMotion && cx < CAM_W && cy < CAM_H) {
+                int pIdx = cyRowBase + cx;
+                lumaSum += (int64_t)luma;
+                lumaSamples++;
+                if (hasPrev) {
+                    float prevCentered = (float)g_cam_prev_luma[pIdx] - prevMean;
+                    float curCentered = (float)luma - prevMean;
+                    float diff = fabsf(curCentered - prevCentered);
+                    if (diff > diffThresh) {
+                        nr = 255.0f; ng = 220.0f; nb = 60.0f;
+                        int gx = (cx * GRID_COLS) / outW;
+                        if (gx >= GRID_COLS) gx = GRID_COLS - 1;
+                        cellHits[gyBase + gx]++;
+                    }
+                }
+                g_cam_prev_luma[pIdx] = luma;
+            }
+
+            if (useNightRed) {
+                float rMono = 0.299f * nr + 0.587f * ng + 0.114f * nb;
+                nr = clampf(rMono * 1.18f, 0.0f, 255.0f);
+                ng = (nr > 210.0f && nb < 80.0f) ? 65.0f : 0.0f;
+                nb = 0.0f;
+            }
+            uint32_t packed = (0xFFu << 24) | ((uint32_t)clamp_u8(nb) << 16) | ((uint32_t)clamp_u8(ng) << 8) | (uint32_t)clamp_u8(nr);
+            if (step == 3 && ox + 3 <= outW && oy + 3 <= outH) {
+                uint32_t* p0 = argb + oy * outW + ox;
+                uint32_t* p1 = p0 + outW;
+                uint32_t* p2 = p1 + outW;
+                p0[0] = packed; p0[1] = packed; p0[2] = packed;
+                p1[0] = packed; p1[1] = packed; p1[2] = packed;
+                p2[0] = packed; p2[1] = packed; p2[2] = packed;
+            } else {
+                for (int py = oy; py < oy + step && py < outH; py++) {
+                    for (int px = ox; px < ox + step && px < outW; px++) {
+                        argb[py * outW + px] = packed;
+                    }
+                }
+            }
+        }
+    }
+    if (lumaSamples > 0) {
+        g_cam_prev_mean_luma = (float)lumaSum / (float)lumaSamples;
+    }
+    g_cam_has_prev = 1;
+    if (useMotion) {
+        process_motion_grid_locked(cellHits, useLptcFfi, useLgmd, out);
+    }
+    out[15] = (jint)lroundf(g_cam_prev_mean_luma);
+    pthread_mutex_unlock(&g_state_lock);
+
+    AndroidBitmap_unlockPixels(env, outBitmap);
+
+    jintArray res = (*env)->NewIntArray(env, 16);
+    if (res) (*env)->SetIntArrayRegion(env, res, 0, 16, out);
+    return res;
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativePanoReset(JNIEnv* env, jobject thiz) {
+    (void)env; (void)thiz;
+    pthread_mutex_lock(&g_pano_lock);
+    if (ensure_pano_buffers()) {
+        memset(g_pano_r, 0, PANO_PIX * sizeof(float));
+        memset(g_pano_g, 0, PANO_PIX * sizeof(float));
+        memset(g_pano_b, 0, PANO_PIX * sizeof(float));
+        memset(g_pano_w, 0, PANO_PIX * sizeof(float));
+    }
+    memset(g_deg_covered, 0, sizeof(g_deg_covered));
+    g_pano_frames = 0;
+    pthread_mutex_unlock(&g_pano_lock);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativePanoCaptureYuvFrame(
+        JNIEnv* env, jobject thiz,
+        jobject yBuf, jobject uBuf, jobject vBuf,
+        jint srcW, jint srcH, jint yStride, jint uvStride, jint uvPixStride,
+        jint rotDeg, jfloat yawDeg, jfloat pitchDeg) {
+    (void)thiz;
+    const uint8_t* yPtr = (const uint8_t*)(*env)->GetDirectBufferAddress(env, yBuf);
+    const uint8_t* uPtr = (const uint8_t*)(*env)->GetDirectBufferAddress(env, uBuf);
+    const uint8_t* vPtr = (const uint8_t*)(*env)->GetDirectBufferAddress(env, vBuf);
+    jlong yCap = (*env)->GetDirectBufferCapacity(env, yBuf);
+    jlong uCap = (*env)->GetDirectBufferCapacity(env, uBuf);
+    jlong vCap = (*env)->GetDirectBufferCapacity(env, vBuf);
+    jlong minY = (srcW >= 2 && srcH >= 2 && yStride >= srcW) ? ((jlong)(srcH - 1) * yStride + srcW) : 1;
+    jlong minUv = (srcW >= 2 && srcH >= 2 && uvStride >= 1 && uvPixStride >= 1)
+        ? ((jlong)((srcH - 1) >> 1) * uvStride + ((srcW - 1) >> 1) * uvPixStride + 1) : 1;
+    if (UNLIKELY(!yPtr || !uPtr || !vPtr || srcW < 2 || srcH < 2 || yStride < srcW ||
+        uvStride < 1 || uvPixStride < 1 || yCap < minY || uCap < minUv || vCap < minUv)) {
+        return 0;
+    }
+
+    int xYOff[PANO_FW], xUvOff[PANO_FW], yYOff[PANO_FH], yUvOff[PANO_FH];
+    build_yuv_luts(srcW, srcH, yStride, uvStride, uvPixStride, rotDeg, PANO_FW, PANO_FH,
+                   xYOff, xUvOff, yYOff, yUvOff);
+
+    pthread_mutex_lock(&g_pano_lock);
+    if (!ensure_pano_buffers()) {
+        pthread_mutex_unlock(&g_pano_lock);
+        return 0;
+    }
+
+    uint8_t* fr = g_pano_tmp_r;
+    uint8_t* fg = g_pano_tmp_g;
+    uint8_t* fb = g_pano_tmp_b;
+
+    for (int y = 0; y < PANO_FH; y++) {
+        int rY = yYOff[y], rUV = yUvOff[y];
+        int rowBase = y * PANO_FW;
+        for (int x = 0; x < PANO_FW; x++) {
+            uint8_t Y = yPtr[rY + xYOff[x]];
+            int uvc = rUV + xUvOff[x];
+            int32_t sr, sg, sb;
+            yuv_to_rgb_q10(Y, (int)uPtr[uvc] - 128, (int)vPtr[uvc] - 128, &sr, &sg, &sb);
+            fr[rowBase + x] = (uint8_t)sr;
+            fg[rowBase + x] = (uint8_t)sg;
+            fb[rowBase + x] = (uint8_t)sb;
+        }
+    }
+
+    int halfSpanPx = (int)lroundf((32.0f / 360.0f) * PANO_W);
+    int normYaw = ((int)lroundf(yawDeg) % 360 + 360) % 360;
+    int approxCenterPx = (int)lroundf(((float)normYaw / 360.0f) * PANO_W);
+
+    int bestShiftX = 0, bestShiftY = 0;
+    float bestSad = 1e9f;
+
+    if (g_pano_frames > 0) {
+        const float invPanoH1 = 1.0f / (float)(PANO_H - 1);
+        const float invHalfSpan = 1.0f / (float)halfSpanPx;
+        for (int sdy = -4; sdy <= 4; sdy += 2) {
+            float sdyDeg = ((float)sdy / (float)PANO_H) * 180.0f;
+            for (int sdx = -8; sdx <= 8; sdx += 2) {
+                float sad = 0.0f;
+                int overlap = 0;
+                for (int dx = -halfSpanPx; dx <= halfSpanPx; dx += 4) {
+                    int px = ((approxCenterPx + sdx + dx) % PANO_W + PANO_W) % PANO_W;
+                    int sx = (int)(((float)dx * invHalfSpan * 0.5f + 0.5f) * (PANO_FW - 1));
+                    if (sx < 0) sx = 0; else if (sx >= PANO_FW) sx = PANO_FW - 1;
+                    for (int py = 80; py < PANO_H - 80; py += 16) {
+                        int pIdx = py * PANO_W + px;
+                        float pw = g_pano_w[pIdx];
+                        if (pw <= 0.05f) continue;
+                        float elevDeg = 90.0f - ((float)py * invPanoH1) * 180.0f;
+                        float v = 0.5f - ((elevDeg - pitchDeg + sdyDeg) * (1.0f / 66.0f));
+                        if (v < 0.0f || v > 1.0f) continue;
+                        int sy = (int)(v * (PANO_FH - 1));
+                        int fIdx = sy * PANO_FW + sx;
+                        float invPw = 1.0f / pw;
+                        float pr = g_pano_r[pIdx] * invPw;
+                        float pg = g_pano_g[pIdx] * invPw;
+                        float pb = g_pano_b[pIdx] * invPw;
+                        sad += fabsf(pr - (float)fr[fIdx]) + fabsf(pg - (float)fg[fIdx]) + fabsf(pb - (float)fb[fIdx]);
+                        overlap++;
+                    }
+                }
+                if (overlap > 12) {
+                    float avgSad = sad / (float)overlap;
+                    if (avgSad < bestSad) {
+                        bestSad = avgSad;
+                        bestShiftX = sdx;
+                        bestShiftY = sdy;
+                    }
+                }
+            }
+        }
+    }
+
+    int centerPx = ((approxCenterPx + bestShiftX) % PANO_W + PANO_W) % PANO_W;
+    float shiftYDeg = ((float)bestShiftY / (float)(PANO_H - 1)) * 180.0f;
+
+    // Precompute vertical mapping and feathering once per frame (480 vs 123k iterations)
+    int py_sy[PANO_H];
+    float py_vWeight[PANO_H];
+    const float invPanoH1 = 1.0f / (float)(PANO_H - 1);
+    for (int py = 0; py < PANO_H; py++) {
+        float elevDeg = 90.0f - ((float)py * invPanoH1) * 180.0f;
+        float v = 0.5f - ((elevDeg - pitchDeg + shiftYDeg) * (1.0f / 66.0f));
+        if (v < 0.0f || v > 1.0f) {
+            py_sy[py] = -1;
+            py_vWeight[py] = 0.0f;
+        } else {
+            float vFeather = sinf(3.1415926f * v);
+            py_vWeight[py] = 0.2f + 0.8f * vFeather;
+            py_sy[py] = (int)(v * (PANO_FH - 1)) * PANO_FW;
+        }
+    }
+
+    const float invHalfSpan = 1.0f / (float)halfSpanPx;
+    for (int dx = -halfSpanPx; dx <= halfSpanPx; dx++) {
+        int px = ((centerPx + dx) % PANO_W + PANO_W) % PANO_W;
+        float u = ((float)dx * invHalfSpan) * 0.5f + 0.5f;
+        int sx = (int)(u * (float)(PANO_FW - 1));
+        if (sx < 0) sx = 0; else if (sx >= PANO_FW) sx = PANO_FW - 1;
+        float normDist = fabsf((float)dx) * invHalfSpan;
+        float wHoriz = powf(cosf(normDist * 1.5707963f), 2.5f) + 0.015f;
+
+        int degIdx = (px * 360) / PANO_W;
+        if (degIdx >= 0 && degIdx < 360) g_deg_covered[degIdx] = 1;
+
+        for (int py = 0; py < PANO_H; py++) {
+            int syRow = py_sy[py];
+            if (syRow < 0) continue;
+            float wVert = wHoriz * py_vWeight[py];
+            int fIdx = syRow + sx;
+            int pIdx = py * PANO_W + px;
+
+            g_pano_r[pIdx] += (float)fr[fIdx] * wVert;
+            g_pano_g[pIdx] += (float)fg[fIdx] * wVert;
+            g_pano_b[pIdx] += (float)fb[fIdx] * wVert;
+            g_pano_w[pIdx] += wVert;
+        }
+    }
+    g_pano_frames++;
+
+    int cov = 0;
+    for (int d = 0; d < 360; d++) if (g_deg_covered[d]) cov++;
+    pthread_mutex_unlock(&g_pano_lock);
+    return (cov * 100) / 360;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativePanoAssembleAndConvert(
+        JNIEnv* env, jobject thiz, jobject outBitmap, jint applyDragonflyVision) {
+    (void)thiz;
+    jint stats[2] = {0, 0};
+
+    AndroidBitmapInfo info;
+    void* pixels = NULL;
+    if (UNLIKELY(AndroidBitmap_getInfo(env, outBitmap, &info) < 0 ||
+        info.width != PANO_W || info.height != PANO_H ||
+        AndroidBitmap_lockPixels(env, outBitmap, &pixels) < 0)) {
+        jintArray res = (*env)->NewIntArray(env, 2);
+        if (res) (*env)->SetIntArrayRegion(env, res, 0, 2, stats);
+        return res;
+    }
+
+    pthread_mutex_lock(&g_pano_lock);
+    if (!ensure_pano_buffers()) {
+        pthread_mutex_unlock(&g_pano_lock);
+        AndroidBitmap_unlockPixels(env, outBitmap);
+        jintArray res = (*env)->NewIntArray(env, 2);
+        if (res) (*env)->SetIntArrayRegion(env, res, 0, 2, stats);
+        return res;
+    }
+
+    uint8_t* tmpRgb = (uint8_t*)calloc(PANO_PIX * 3, 1);
+    if (tmpRgb) {
+        for (int i = 0; i < PANO_PIX; i++) {
+            float w = g_pano_w[i];
+            if (w > 0.01f) {
+                float invW = 1.0f / w;
+                tmpRgb[i * 3] = clamp_u8(g_pano_r[i] * invW);
+                tmpRgb[i * 3 + 1] = clamp_u8(g_pano_g[i] * invW);
+                tmpRgb[i * 3 + 2] = clamp_u8(g_pano_b[i] * invW);
+            }
+        }
+
+        // Fill horizontal column gaps using g_deg_covered
+        int lastValidX = -1;
+        for (int x = 0; x < PANO_W; x++) {
+            int degIdx = (x * 360) / PANO_W;
+            if (degIdx < 360 && g_deg_covered[degIdx]) {
+                if (lastValidX >= 0 && x - lastValidX > 1 && x - lastValidX < 180) {
+                    int gap = x - lastValidX;
+                    float invGap = 1.0f / (float)gap;
+                    for (int gx = lastValidX + 1; gx < x; gx++) {
+                        float t = (float)(gx - lastValidX) * invGap;
+                        float omt = 1.0f - t;
+                        for (int y = 0; y < PANO_H; y++) {
+                            int li = (y * PANO_W + lastValidX) * 3;
+                            int ri = (y * PANO_W + x) * 3;
+                            int gi = (y * PANO_W + gx) * 3;
+                            tmpRgb[gi] = clamp_u8(tmpRgb[li] * omt + tmpRgb[ri] * t);
+                            tmpRgb[gi + 1] = clamp_u8(tmpRgb[li + 1] * omt + tmpRgb[ri + 1] * t);
+                            tmpRgb[gi + 2] = clamp_u8(tmpRgb[li + 2] * omt + tmpRgb[ri + 2] * t);
+                        }
+                    }
+                }
+                lastValidX = x;
+            }
+        }
+
+        // Fill uncovered top/bottom zenith/nadir margins per column
+        for (int x = 0; x < PANO_W; x++) {
+            int firstY = -1, lastY = -1;
+            for (int y = 0; y < PANO_H; y++) {
+                int i = (y * PANO_W + x) * 3;
+                if (tmpRgb[i] + tmpRgb[i + 1] + tmpRgb[i + 2] > 18) {
+                    if (firstY < 0) firstY = y;
+                    lastY = y;
+                }
+            }
+            if (firstY > 0) {
+                int fi = (firstY * PANO_W + x) * 3;
+                uint8_t r0 = tmpRgb[fi], g0 = tmpRgb[fi + 1], b0 = tmpRgb[fi + 2];
+                for (int y = 0; y < firstY; y++) {
+                    int i = (y * PANO_W + x) * 3;
+                    tmpRgb[i] = r0; tmpRgb[i + 1] = g0; tmpRgb[i + 2] = b0;
+                }
+            }
+            if (lastY >= 0 && lastY < PANO_H - 1) {
+                int li = (lastY * PANO_W + x) * 3;
+                uint8_t r1 = tmpRgb[li], g1 = tmpRgb[li + 1], b1 = tmpRgb[li + 2];
+                for (int y = lastY + 1; y < PANO_H; y++) {
+                    int i = (y * PANO_W + x) * 3;
+                    tmpRgb[i] = r1; tmpRgb[i + 1] = g1; tmpRgb[i + 2] = b1;
+                }
+            }
+        }
+
+        uint32_t* argb = (uint32_t*)pixels;
+        for (int y = 0; y < PANO_H; y++) {
+            float dorsalW = fast_sigmoid(((float)(PANO_H / 2) - (float)y) * 0.05f);
+            int rowOff = y * PANO_W;
+            for (int x = 0; x < PANO_W; x++) {
+                int i = (rowOff + x) * 3;
+                float r = tmpRgb[i], g = tmpRgb[i + 1], b = tmpRgb[i + 2];
+                if (applyDragonflyVision) {
+                    float nr, ng, nb;
+                    apply_dragonfly_spectral(r, g, b, dorsalW, 1, &nr, &ng, &nb);
+                    r = nr; g = ng; b = nb;
+                }
+                argb[rowOff + x] = (0xFFu << 24) | ((uint32_t)clamp_u8(b) << 16) | ((uint32_t)clamp_u8(g) << 8) | (uint32_t)clamp_u8(r);
+            }
+        }
+        free(tmpRgb);
+    }
+
+    int cov = 0;
+    for (int d = 0; d < 360; d++) if (g_deg_covered[d]) cov++;
+    stats[0] = g_pano_frames;
+    stats[1] = (cov * 100) / 360;
+    pthread_mutex_unlock(&g_pano_lock);
+
+    AndroidBitmap_unlockPixels(env, outBitmap);
+    jintArray res = (*env)->NewIntArray(env, 2);
+    if (res) (*env)->SetIntArrayRegion(env, res, 0, 2, stats);
+    return res;
+}

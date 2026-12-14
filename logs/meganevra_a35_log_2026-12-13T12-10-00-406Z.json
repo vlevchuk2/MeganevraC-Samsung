@@ -1,0 +1,383 @@
+{
+  "app_version": "2.3.4",
+  "timestamp_utc": "2026-12-13T12:09:56.772Z",
+  "user_agent": "Mozilla/5.0 (Linux; Android 16; SM-A336B Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.92 Mobile Safari/537.36",
+  "hardware_concurrency": 8,
+  "gpu": {
+    "renderer": "Mali-G68",
+    "vendor": "ARM",
+    "screen": "384x854 @ DPR 2.8125"
+  },
+  "display_benchmark": {
+    "duration_ms": 5000,
+    "frames_recorded": 445,
+    "avg_fps": 88.81,
+    "p95_frame_ms": 11.2,
+    "max_frame_ms": 29.5
+  },
+  "web_orientation": {
+    "samples": 190,
+    "hz": 38,
+    "first": {
+      "t": 36058,
+      "alpha": 39.4,
+      "beta": 83.1,
+      "gamma": -18.3
+    },
+    "last": {
+      "t": 41805,
+      "alpha": 36.4,
+      "beta": 82.3,
+      "gamma": -18.2
+    }
+  },
+  "native_android_sensors": {
+    "gyro_events": 2028,
+    "mag_events": 1443,
+    "gyro_rad_s": [
+      -0.0061086523,
+      0.0030543262,
+      -0.004276057
+    ],
+    "mag_uT": [
+      5.52,
+      -34.14,
+      -18.18
+    ]
+  },
+  "silicon_and_thermal": {
+    "soc_model": "s5e8825",
+    "hardware": "s5e8825",
+    "device": "samsung SM-A336B",
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "armeabi"
+    ],
+    "cpu_cores": 8,
+    "total_ram_mb": 5388,
+    "avail_ram_mb": 1400,
+    "low_memory": false,
+    "thermal_status_code": 1,
+    "thermal_status": "LIGHT",
+    "should_throttle": false,
+    "hard_offline_mode": false,
+    "distilled_summary": "SoC=s5e8825 | Cores=8 | RAM=1400/5388MB | Thermal=LIGHT | Throttle=false | Offline=false"
+  },
+  "security_audit_summary": {
+    "total_events": 4,
+    "recent": [
+      {
+        "ts_ms": 1797163754522,
+        "event": "window_hardening",
+        "detail": "filterTouches=true,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797163755470,
+        "event": "tts_init_ok",
+        "detail": "locale=uk-UA"
+      },
+      {
+        "ts_ms": 1797163782245,
+        "event": "window_hardening",
+        "detail": "filterTouches=true,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797163782245,
+        "event": "security_settings_saved",
+        "detail": "hardOffline=false,flagSecure=false"
+      }
+    ]
+  },
+  "native_debug_bundle": {
+    "app_version": "2.3.4",
+    "timestamp_utc_ms": 1797163796772,
+    "device": "samsung SM-A336B",
+    "android_sdk": 36,
+    "silicon_and_thermal": {
+      "soc_model": "s5e8825",
+      "hardware": "s5e8825",
+      "device": "samsung SM-A336B",
+      "abis": [
+        "arm64-v8a",
+        "armeabi-v7a",
+        "armeabi"
+      ],
+      "cpu_cores": 8,
+      "total_ram_mb": 5388,
+      "avail_ram_mb": 1400,
+      "low_memory": false,
+      "thermal_status_code": 1,
+      "thermal_status": "LIGHT",
+      "should_throttle": false,
+      "hard_offline_mode": false,
+      "distilled_summary": "SoC=s5e8825 | Cores=8 | RAM=1400/5388MB | Thermal=LIGHT | Throttle=false | Offline=false"
+    },
+    "security_hardening_state": {
+      "filter_touches_when_obscured": true,
+      "accessibility_data_sensitive": true,
+      "flag_secure": false,
+      "hard_offline_mode": false,
+      "sustained_performance_mode": true,
+      "keep_screen_on": true
+    },
+    "security_audit_log": [
+      {
+        "ts_ms": 1797163754522,
+        "event": "window_hardening",
+        "detail": "filterTouches=true,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797163755470,
+        "event": "tts_init_ok",
+        "detail": "locale=uk-UA"
+      },
+      {
+        "ts_ms": 1797163782245,
+        "event": "window_hardening",
+        "detail": "filterTouches=true,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797163782245,
+        "event": "security_settings_saved",
+        "detail": "hardOffline=false,flagSecure=false"
+      }
+    ],
+    "tts_assist_debug": {
+      "is_ready": true,
+      "init_status_code": 0,
+      "active_locale": "uk-UA",
+      "spoken_count": 0,
+      "last_spoken_at_ms": 0,
+      "offline_synthesis_forced": true
+    },
+    "voice_commander_debug": {
+      "is_listening": false,
+      "is_training_mode": false,
+      "recognition_available": true,
+      "prefer_offline": true,
+      "trained_keyword": "бабка"
+    },
+    "native_sensors": {
+      "gyro_events": 2030,
+      "mag_events": 1445,
+      "gyro_rad_s": [
+        0.0036651916,
+        0.0012217305,
+        -0.0018325958
+      ],
+      "mag_uT": [
+        4.56,
+        -34.2,
+        -17.88
+      ]
+    },
+    "debug_trace": [
+      {
+        "ts_ms": 1797163754496,
+        "module": "HardwareSiliconProfiler",
+        "event": "sustained_performance_init",
+        "detail": "enabled=true"
+      },
+      {
+        "ts_ms": 1797163754523,
+        "module": "OfflineSecurityPolicy",
+        "event": "window_hardening_applied",
+        "detail": "flagSecure=false,hardOffline=false"
+      },
+      {
+        "ts_ms": 1797163754940,
+        "module": "MainActivity",
+        "event": "app_launch",
+        "detail": "v2.3.4"
+      },
+      {
+        "ts_ms": 1797163760875,
+        "module": "OfflineVoiceCommander",
+        "event": "state_changed",
+        "detail": "active=false,detail=stopped"
+      },
+      {
+        "ts_ms": 1797163782245,
+        "module": "OfflineSecurityPolicy",
+        "event": "settings_updated",
+        "detail": "hardOffline=false,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797163786250,
+        "module": "GitHubUpload",
+        "event": "http_response",
+        "detail": "code=201,file=meganevra_a35_log_2026-12-13T12-09-44-787Z.json"
+      },
+      {
+        "ts_ms": 1797163788089,
+        "module": "GitHubUpload",
+        "event": "http_response",
+        "detail": "code=201,file=meganevra_a35_log_2026-12-13T12-09-46-502Z.json"
+      }
+    ],
+    "user_interactions": [
+      {
+        "ts_ms": 1797163754940,
+        "source": "app_lifecycle",
+        "action": "launch",
+        "target": "MainActivity",
+        "detail": "v2.3.4"
+      },
+      {
+        "ts_ms": 1797163756991,
+        "source": "dragonfly_hw_test_logger",
+        "action": "page_open",
+        "target": "dragonfly_hw_test_logger",
+        "detail": "v2.3.4"
+      },
+      {
+        "ts_ms": 1797163758723,
+        "source": "dragonfly_hw_test_logger",
+        "action": "run_hw_test_start",
+        "target": "btn-run-test"
+      },
+      {
+        "ts_ms": 1797163773570,
+        "source": "dragonfly_hw_test_logger",
+        "action": "run_hw_test_complete",
+        "target": "btn-run-test",
+        "detail": "fps=71.0"
+      },
+      {
+        "ts_ms": 1797163776616,
+        "source": "dragonfly_hw_test_logger",
+        "action": "push_github",
+        "target": "btn-push-github"
+      },
+      {
+        "ts_ms": 1797163782246,
+        "source": "native_dialog",
+        "action": "save_connector",
+        "target": "gh_connector",
+        "detail": "offline=false"
+      },
+      {
+        "ts_ms": 1797163784781,
+        "source": "dragonfly_hw_test_logger",
+        "action": "push_github",
+        "target": "btn-push-github"
+      },
+      {
+        "ts_ms": 1797163786499,
+        "source": "dragonfly_hw_test_logger",
+        "action": "push_github",
+        "target": "btn-push-github"
+      },
+      {
+        "ts_ms": 1797163790935,
+        "source": "dragonfly_hw_test_logger",
+        "action": "run_hw_test_start",
+        "target": "btn-run-test"
+      },
+      {
+        "ts_ms": 1797163796767,
+        "source": "dragonfly_hw_test_logger",
+        "action": "run_hw_test_complete",
+        "target": "btn-run-test",
+        "detail": "fps=88.8"
+      }
+    ]
+  },
+  "camera": {
+    "available": true,
+    "label": "camera 2, facing back",
+    "width": 480,
+    "height": 640,
+    "fps": 30
+  },
+  "interaction_summary": {
+    "total_events": 11,
+    "by_action": {
+      "launch": 1,
+      "page_open": 1,
+      "run_hw_test_start": 2,
+      "run_hw_test_complete": 2,
+      "push_github": 4,
+      "save_connector": 1
+    },
+    "by_source": {
+      "app_lifecycle": 1,
+      "dragonfly_hw_test_logger": 9,
+      "native_dialog": 1
+    }
+  },
+  "user_interactions": [
+    {
+      "ts_ms": 1797163754940,
+      "source": "app_lifecycle",
+      "action": "launch",
+      "target": "MainActivity",
+      "detail": "v2.3.4"
+    },
+    {
+      "ts_ms": 1797163756991,
+      "source": "dragonfly_hw_test_logger",
+      "action": "page_open",
+      "target": "dragonfly_hw_test_logger",
+      "detail": "v2.3.4"
+    },
+    {
+      "ts_ms": 1797163758723,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_start",
+      "target": "btn-run-test"
+    },
+    {
+      "ts_ms": 1797163773570,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_complete",
+      "target": "btn-run-test",
+      "detail": "fps=71.0"
+    },
+    {
+      "ts_ms": 1797163776616,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    },
+    {
+      "ts_ms": 1797163782246,
+      "source": "native_dialog",
+      "action": "save_connector",
+      "target": "gh_connector",
+      "detail": "offline=false"
+    },
+    {
+      "ts_ms": 1797163784781,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    },
+    {
+      "ts_ms": 1797163786499,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    },
+    {
+      "ts_ms": 1797163790935,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_start",
+      "target": "btn-run-test"
+    },
+    {
+      "ts_ms": 1797163796767,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_complete",
+      "target": "btn-run-test",
+      "detail": "fps=88.8"
+    },
+    {
+      "ts_ms": 1797163800398,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    }
+  ]
+}

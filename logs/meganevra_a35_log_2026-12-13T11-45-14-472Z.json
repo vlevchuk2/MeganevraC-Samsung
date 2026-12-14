@@ -1,0 +1,710 @@
+{
+  "app_version": "2.3.3",
+  "timestamp_utc": "2026-12-13T11:45:12.518Z",
+  "user_agent": "Mozilla/5.0 (Linux; Android 16; SM-A336B Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.92 Mobile Safari/537.36",
+  "hardware_concurrency": 8,
+  "gpu": {
+    "renderer": "Mali-G68",
+    "vendor": "ARM",
+    "screen": "384x854 @ DPR 2.8125"
+  },
+  "display_benchmark": {
+    "duration_ms": 5000,
+    "frames_recorded": 299,
+    "avg_fps": 59.64,
+    "p95_frame_ms": 16.8,
+    "max_frame_ms": 33.5
+  },
+  "web_orientation": {
+    "samples": 204,
+    "hz": 40.8,
+    "first": {
+      "t": 3408,
+      "alpha": 338.8,
+      "beta": 55.1,
+      "gamma": 61
+    },
+    "last": {
+      "t": 9241,
+      "alpha": 350.2,
+      "beta": 68,
+      "gamma": 47.5
+    }
+  },
+  "native_android_sensors": {
+    "gyro_events": 7161,
+    "mag_events": 3181,
+    "gyro_rad_s": [
+      -0.040927973,
+      -0.0030543262,
+      0.004886922
+    ],
+    "mag_uT": [
+      16.08,
+      -30.3,
+      -25.68
+    ]
+  },
+  "silicon_and_thermal": {
+    "soc_model": "s5e8825",
+    "hardware": "s5e8825",
+    "device": "samsung SM-A336B",
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "armeabi"
+    ],
+    "cpu_cores": 8,
+    "total_ram_mb": 5388,
+    "avail_ram_mb": 1480,
+    "low_memory": false,
+    "thermal_status_code": 0,
+    "thermal_status": "NONE",
+    "should_throttle": false,
+    "hard_offline_mode": false,
+    "distilled_summary": "SoC=s5e8825 | Cores=8 | RAM=1480/5388MB | Thermal=NONE | Throttle=false | Offline=false"
+  },
+  "security_audit_summary": {
+    "total_events": 2,
+    "recent": [
+      {
+        "ts_ms": 1797161905047,
+        "event": "window_hardening",
+        "detail": "filterTouches=true,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797161905931,
+        "event": "tts_init_ok",
+        "detail": "locale=uk-UA"
+      }
+    ]
+  },
+  "native_debug_bundle": {
+    "app_version": "2.3.3",
+    "timestamp_utc_ms": 1797162312535,
+    "device": "samsung SM-A336B",
+    "android_sdk": 36,
+    "silicon_and_thermal": {
+      "soc_model": "s5e8825",
+      "hardware": "s5e8825",
+      "device": "samsung SM-A336B",
+      "abis": [
+        "arm64-v8a",
+        "armeabi-v7a",
+        "armeabi"
+      ],
+      "cpu_cores": 8,
+      "total_ram_mb": 5388,
+      "avail_ram_mb": 1478,
+      "low_memory": false,
+      "thermal_status_code": 0,
+      "thermal_status": "NONE",
+      "should_throttle": false,
+      "hard_offline_mode": false,
+      "distilled_summary": "SoC=s5e8825 | Cores=8 | RAM=1478/5388MB | Thermal=NONE | Throttle=false | Offline=false"
+    },
+    "security_hardening_state": {
+      "filter_touches_when_obscured": true,
+      "accessibility_data_sensitive": true,
+      "flag_secure": false,
+      "hard_offline_mode": false,
+      "sustained_performance_mode": true,
+      "keep_screen_on": true
+    },
+    "security_audit_log": [
+      {
+        "ts_ms": 1797161905047,
+        "event": "window_hardening",
+        "detail": "filterTouches=true,flagSecure=false"
+      },
+      {
+        "ts_ms": 1797161905931,
+        "event": "tts_init_ok",
+        "detail": "locale=uk-UA"
+      }
+    ],
+    "tts_assist_debug": {
+      "is_ready": true,
+      "init_status_code": 0,
+      "active_locale": "uk-UA",
+      "spoken_count": 0,
+      "last_spoken_at_ms": 0,
+      "offline_synthesis_forced": true
+    },
+    "native_sensors": {
+      "gyro_events": 7163,
+      "mag_events": 3183,
+      "gyro_rad_s": [
+        -0.010995574,
+        0.002443461,
+        -0.0067195175
+      ],
+      "mag_uT": [
+        15.599999,
+        -29.939999,
+        -26.279999
+      ]
+    },
+    "debug_trace": [
+      {
+        "ts_ms": 1797161905018,
+        "module": "HardwareSiliconProfiler",
+        "event": "sustained_performance_init",
+        "detail": "enabled=true"
+      },
+      {
+        "ts_ms": 1797161905047,
+        "module": "OfflineSecurityPolicy",
+        "event": "window_hardening_applied",
+        "detail": "flagSecure=false,hardOffline=false"
+      },
+      {
+        "ts_ms": 1797161905424,
+        "module": "MainActivity",
+        "event": "app_launch",
+        "detail": "v2.3.3"
+      },
+      {
+        "ts_ms": 1797161909424,
+        "module": "Navigation",
+        "event": "load_3d_fov",
+        "detail": "dragonfly_fov_3d.html"
+      },
+      {
+        "ts_ms": 1797161912712,
+        "module": "FOV_SiliconPoll",
+        "event": "initial_poll",
+        "detail": "SoC=s5e8825 | Cores=8 | RAM=1376/5388MB | Thermal=LIGHT | Throttle=false | Offline=false"
+      },
+      {
+        "ts_ms": 1797161912742,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=61,stmd=4"
+      },
+      {
+        "ts_ms": 1797161915762,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=10,stmd=4"
+      },
+      {
+        "ts_ms": 1797161918772,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=7,stmd=4"
+      },
+      {
+        "ts_ms": 1797161921779,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=44,stmd=4"
+      },
+      {
+        "ts_ms": 1797161924792,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=118,stmd=4"
+      },
+      {
+        "ts_ms": 1797161927826,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=60,stmd=4"
+      },
+      {
+        "ts_ms": 1797161931066,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=23,stmd=4"
+      },
+      {
+        "ts_ms": 1797161934475,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=12,stmd=2"
+      },
+      {
+        "ts_ms": 1797161937545,
+        "module": "LGMD_Detector",
+        "event": "looming_alert",
+        "detail": "count=2,peakGrowth=26,stmd=4"
+      },
+      {
+        "ts_ms": 1797162137458,
+        "module": "PanoramaExport",
+        "event": "save_png_base64",
+        "detail": "file=meganevra_dragonfly_360_1797162137403.png,bytes=381237"
+      },
+      {
+        "ts_ms": 1797162226071,
+        "module": "PanoramaExport",
+        "event": "save_png_base64",
+        "detail": "file=meganevra_dragonfly_360_1797162226049.png,bytes=397579"
+      },
+      {
+        "ts_ms": 1797162303194,
+        "module": "Navigation",
+        "event": "load_hw_logger",
+        "detail": "dragonfly_hw_test_logger.html"
+      }
+    ],
+    "user_interactions": [
+      {
+        "ts_ms": 1797161905424,
+        "source": "app_lifecycle",
+        "action": "launch",
+        "target": "MainActivity",
+        "detail": "v2.3.3"
+      },
+      {
+        "ts_ms": 1797161906278,
+        "source": "dragonfly_hw_test_logger",
+        "action": "page_open",
+        "target": "dragonfly_hw_test_logger",
+        "detail": "v2.3.3"
+      },
+      {
+        "ts_ms": 1797161909423,
+        "source": "native_topbar",
+        "action": "navigate",
+        "target": "btn3d",
+        "detail": "dragonfly_fov_3d.html"
+      },
+      {
+        "ts_ms": 1797161909533,
+        "source": "dragonfly_fov_3d",
+        "action": "page_open",
+        "target": "dragonfly_fov_3d",
+        "detail": "v2.3.3"
+      },
+      {
+        "ts_ms": 1797161912633,
+        "source": "dragonfly_fov_3d",
+        "action": "open_premium_mode",
+        "target": "btn-premium-mode"
+      },
+      {
+        "ts_ms": 1797161912739,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161915754,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161918428,
+        "source": "dragonfly_fov_3d",
+        "action": "start_camera_click",
+        "target": "btn-start-cam"
+      },
+      {
+        "ts_ms": 1797161918768,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161919810,
+        "source": "dragonfly_fov_3d",
+        "action": "start_camera_click",
+        "target": "btn-start-cam"
+      },
+      {
+        "ts_ms": 1797161920053,
+        "source": "dragonfly_fov_3d",
+        "action": "start_camera_ok",
+        "target": "cam-video"
+      },
+      {
+        "ts_ms": 1797161920232,
+        "source": "dragonfly_fov_3d",
+        "action": "start_camera_ok",
+        "target": "cam-video"
+      },
+      {
+        "ts_ms": 1797161921775,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161924788,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161927820,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161931061,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161931851,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_toggle",
+        "target": "btn-pano-mode",
+        "detail": "open"
+      },
+      {
+        "ts_ms": 1797161934470,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797161937542,
+        "source": "dragonfly_fov_3d",
+        "action": "lgmd_looming_alert",
+        "target": "vision-canvas",
+        "detail": "count=2"
+      },
+      {
+        "ts_ms": 1797162130825,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_upload_photo",
+        "target": "pano-file-input",
+        "detail": "9792x2288"
+      },
+      {
+        "ts_ms": 1797162130975,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_convert",
+        "target": "btn-pano-convert",
+        "detail": "frames=1"
+      },
+      {
+        "ts_ms": 1797162137382,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_export_png",
+        "target": "btn-pano-export"
+      },
+      {
+        "ts_ms": 1797162207863,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_close_result",
+        "target": "btn-pano-close-res"
+      },
+      {
+        "ts_ms": 1797162222267,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_upload_photo",
+        "target": "pano-file-input",
+        "detail": "1280x720"
+      },
+      {
+        "ts_ms": 1797162222381,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_convert",
+        "target": "btn-pano-convert",
+        "detail": "frames=1"
+      },
+      {
+        "ts_ms": 1797162226027,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_export_png",
+        "target": "btn-pano-export"
+      },
+      {
+        "ts_ms": 1797162298431,
+        "source": "dragonfly_fov_3d",
+        "action": "pano360_close_result",
+        "target": "btn-pano-close-res"
+      },
+      {
+        "ts_ms": 1797162303194,
+        "source": "native_topbar",
+        "action": "navigate",
+        "target": "btnTest",
+        "detail": "dragonfly_hw_test_logger.html"
+      },
+      {
+        "ts_ms": 1797162303633,
+        "source": "dragonfly_hw_test_logger",
+        "action": "page_open",
+        "target": "dragonfly_hw_test_logger",
+        "detail": "v2.3.3"
+      },
+      {
+        "ts_ms": 1797162306564,
+        "source": "dragonfly_hw_test_logger",
+        "action": "run_hw_test_start",
+        "target": "btn-run-test"
+      },
+      {
+        "ts_ms": 1797162312506,
+        "source": "dragonfly_hw_test_logger",
+        "action": "run_hw_test_complete",
+        "target": "btn-run-test",
+        "detail": "fps=59.6"
+      }
+    ]
+  },
+  "camera": {
+    "available": true,
+    "label": "camera 2, facing back",
+    "width": 480,
+    "height": 640,
+    "fps": 30
+  },
+  "interaction_summary": {
+    "total_events": 32,
+    "by_action": {
+      "launch": 1,
+      "page_open": 3,
+      "navigate": 2,
+      "open_premium_mode": 1,
+      "lgmd_looming_alert": 9,
+      "start_camera_click": 2,
+      "start_camera_ok": 2,
+      "pano360_toggle": 1,
+      "pano360_upload_photo": 2,
+      "pano360_convert": 2,
+      "pano360_export_png": 2,
+      "pano360_close_result": 2,
+      "run_hw_test_start": 1,
+      "run_hw_test_complete": 1,
+      "push_github": 1
+    },
+    "by_source": {
+      "app_lifecycle": 1,
+      "dragonfly_hw_test_logger": 5,
+      "native_topbar": 2,
+      "dragonfly_fov_3d": 24
+    }
+  },
+  "user_interactions": [
+    {
+      "ts_ms": 1797161905424,
+      "source": "app_lifecycle",
+      "action": "launch",
+      "target": "MainActivity",
+      "detail": "v2.3.3"
+    },
+    {
+      "ts_ms": 1797161906278,
+      "source": "dragonfly_hw_test_logger",
+      "action": "page_open",
+      "target": "dragonfly_hw_test_logger",
+      "detail": "v2.3.3"
+    },
+    {
+      "ts_ms": 1797161909423,
+      "source": "native_topbar",
+      "action": "navigate",
+      "target": "btn3d",
+      "detail": "dragonfly_fov_3d.html"
+    },
+    {
+      "ts_ms": 1797161909533,
+      "source": "dragonfly_fov_3d",
+      "action": "page_open",
+      "target": "dragonfly_fov_3d",
+      "detail": "v2.3.3"
+    },
+    {
+      "ts_ms": 1797161912633,
+      "source": "dragonfly_fov_3d",
+      "action": "open_premium_mode",
+      "target": "btn-premium-mode"
+    },
+    {
+      "ts_ms": 1797161912739,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161915754,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161918428,
+      "source": "dragonfly_fov_3d",
+      "action": "start_camera_click",
+      "target": "btn-start-cam"
+    },
+    {
+      "ts_ms": 1797161918768,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161919810,
+      "source": "dragonfly_fov_3d",
+      "action": "start_camera_click",
+      "target": "btn-start-cam"
+    },
+    {
+      "ts_ms": 1797161920053,
+      "source": "dragonfly_fov_3d",
+      "action": "start_camera_ok",
+      "target": "cam-video"
+    },
+    {
+      "ts_ms": 1797161920232,
+      "source": "dragonfly_fov_3d",
+      "action": "start_camera_ok",
+      "target": "cam-video"
+    },
+    {
+      "ts_ms": 1797161921775,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161924788,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161927820,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161931061,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161931851,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_toggle",
+      "target": "btn-pano-mode",
+      "detail": "open"
+    },
+    {
+      "ts_ms": 1797161934470,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797161937542,
+      "source": "dragonfly_fov_3d",
+      "action": "lgmd_looming_alert",
+      "target": "vision-canvas",
+      "detail": "count=2"
+    },
+    {
+      "ts_ms": 1797162130825,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_upload_photo",
+      "target": "pano-file-input",
+      "detail": "9792x2288"
+    },
+    {
+      "ts_ms": 1797162130975,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_convert",
+      "target": "btn-pano-convert",
+      "detail": "frames=1"
+    },
+    {
+      "ts_ms": 1797162137382,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_export_png",
+      "target": "btn-pano-export"
+    },
+    {
+      "ts_ms": 1797162207863,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_close_result",
+      "target": "btn-pano-close-res"
+    },
+    {
+      "ts_ms": 1797162222267,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_upload_photo",
+      "target": "pano-file-input",
+      "detail": "1280x720"
+    },
+    {
+      "ts_ms": 1797162222381,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_convert",
+      "target": "btn-pano-convert",
+      "detail": "frames=1"
+    },
+    {
+      "ts_ms": 1797162226027,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_export_png",
+      "target": "btn-pano-export"
+    },
+    {
+      "ts_ms": 1797162298431,
+      "source": "dragonfly_fov_3d",
+      "action": "pano360_close_result",
+      "target": "btn-pano-close-res"
+    },
+    {
+      "ts_ms": 1797162303194,
+      "source": "native_topbar",
+      "action": "navigate",
+      "target": "btnTest",
+      "detail": "dragonfly_hw_test_logger.html"
+    },
+    {
+      "ts_ms": 1797162303633,
+      "source": "dragonfly_hw_test_logger",
+      "action": "page_open",
+      "target": "dragonfly_hw_test_logger",
+      "detail": "v2.3.3"
+    },
+    {
+      "ts_ms": 1797162306564,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_start",
+      "target": "btn-run-test"
+    },
+    {
+      "ts_ms": 1797162312506,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_complete",
+      "target": "btn-run-test",
+      "detail": "fps=59.6"
+    },
+    {
+      "ts_ms": 1797162314462,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    }
+  ]
+}

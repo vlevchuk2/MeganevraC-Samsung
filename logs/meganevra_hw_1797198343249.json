@@ -1,0 +1,51 @@
+{
+  "app_version": "2.3.7",
+  "mode": "native_zero_webview_logger",
+  "device": "samsung SM-A336B",
+  "android_sdk": 36,
+  "avg_fps": 89.48,
+  "p95_frame_ms": 11.16,
+  "frames_sampled": 448,
+  "imu_snapshot": {
+    "gx": 0.124,
+    "gy": -0.2798,
+    "gz": 6.0E-4,
+    "gyroMag": 0.306,
+    "mx": -0.36,
+    "my": -36.9,
+    "mz": -18.48,
+    "magNorm": 41.27,
+    "ax": 0.299,
+    "ay": 0.006,
+    "az": -0.14,
+    "accMag": 0.33,
+    "yaw": 67.35,
+    "pitch": -79.42,
+    "roll": 47.57,
+    "gyroCount": 593,
+    "magCount": 593,
+    "accCount": 594,
+    "rotCount": 594,
+    "ts": 1797197994658
+  },
+  "silicon_and_thermal": {
+    "soc_model": "s5e8825",
+    "hardware": "s5e8825",
+    "device": "samsung SM-A336B",
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "armeabi"
+    ],
+    "cpu_cores": 8,
+    "total_ram_mb": 5388,
+    "avail_ram_mb": 1214,
+    "low_memory": false,
+    "thermal_status_code": 1,
+    "thermal_status": "LIGHT",
+    "should_throttle": false,
+    "hard_offline_mode": false,
+    "distilled_summary": "SoC=s5e8825 | Cores=8 | RAM=1214\/5388MB | Thermal=LIGHT | Throttle=false | Offline=false"
+  },
+  "camera_summary": "Камери [4]: cam0(Back,L0), cam1(Front,L0), cam2(Back,L0)"
+}

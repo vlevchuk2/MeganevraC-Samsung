@@ -1,0 +1,119 @@
+{
+  "app_version": "2.1.0",
+  "timestamp_utc": "2026-12-13T05:20:18.861Z",
+  "user_agent": "Mozilla/5.0 (Linux; Android 16; SM-A336B Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.92 Mobile Safari/537.36",
+  "hardware_concurrency": 8,
+  "gpu": {
+    "renderer": "Mali-G68",
+    "vendor": "ARM",
+    "screen": "384x854 @ DPR 2.8125"
+  },
+  "display_benchmark": {
+    "duration_ms": 5000,
+    "frames_recorded": 424,
+    "avg_fps": 84.62,
+    "p95_frame_ms": 16.7,
+    "max_frame_ms": 44.7
+  },
+  "web_orientation": {
+    "samples": 281,
+    "hz": 56.2,
+    "first": {
+      "t": 8451,
+      "alpha": 179.5,
+      "beta": 92.8,
+      "gamma": 41.2
+    },
+    "last": {
+      "t": 16784,
+      "alpha": 254.6,
+      "beta": 80.4,
+      "gamma": -44.4
+    }
+  },
+  "native_android_sensors": {
+    "gyro_events": 1290,
+    "mag_events": 764,
+    "gyro_rad_s": [
+      0.0018325958,
+      0.0030543262,
+      -0.004276057
+    ],
+    "mag_uT": [
+      2.58,
+      -34.62,
+      -25.8
+    ]
+  },
+  "camera": {
+    "available": true,
+    "label": "camera 2, facing back",
+    "width": 480,
+    "height": 640,
+    "fps": 30
+  },
+  "interaction_summary": {
+    "total_events": 7,
+    "by_action": {
+      "launch": 1,
+      "page_open": 1,
+      "run_hw_test_start": 1,
+      "run_hw_test_complete": 1,
+      "push_github": 2,
+      "save_connector": 1
+    },
+    "by_source": {
+      "app_lifecycle": 1,
+      "dragonfly_hw_test_logger": 5,
+      "native_dialog": 1
+    }
+  },
+  "user_interactions": [
+    {
+      "ts_ms": 1797139201907,
+      "source": "app_lifecycle",
+      "action": "launch",
+      "target": "MainActivity",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139203376,
+      "source": "dragonfly_hw_test_logger",
+      "action": "page_open",
+      "target": "dragonfly_hw_test_logger",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139210298,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_start",
+      "target": "btn-run-test"
+    },
+    {
+      "ts_ms": 1797139218854,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_complete",
+      "target": "btn-run-test",
+      "detail": "fps=84.6"
+    },
+    {
+      "ts_ms": 1797139225039,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    },
+    {
+      "ts_ms": 1797139243511,
+      "source": "native_dialog",
+      "action": "save_connector",
+      "target": "gh_connector",
+      "detail": "vlevchuk2/Meganevra"
+    },
+    {
+      "ts_ms": 1797139246666,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    }
+  ]
+}

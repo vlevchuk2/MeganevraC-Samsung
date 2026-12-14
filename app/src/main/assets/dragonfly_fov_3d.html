@@ -1,0 +1,2219 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:;">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>3D FOV Бабки (Anisoptera) та Симулятор Зору — v2.3.7</title>
+  <link rel="stylesheet" href="tailwind.css">
+  <script src="three.min.js"></script>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background-color: #0b1120; color: #f1f5f9;
+      font-family: MeganevraSans, -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none; -webkit-user-select: none;
+    }
+    #webgl-container { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+    #webgl-container canvas { touch-action: none; }
+    .glass {
+      background: rgba(15, 23, 42, 0.84);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+    }
+    .pin-marker {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      transition: transform 0.15s ease, opacity 0.2s ease;
+      cursor: pointer;
+      z-index: 20;
+    }
+    .pin-marker:hover { transform: translate(-50%, -50%) scale(1.12); }
+    .pin-dot {
+      width: 13px; height: 13px; border-radius: 9999px;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 10px rgba(0,0,0,0.65);
+    }
+    .pin-label {
+      position: absolute; left: 17px; top: -5px;
+      white-space: nowrap; font-size: 10px; font-weight: 600;
+      padding: 2px 6px; border-radius: 6px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      pointer-events: none;
+    }
+    .pin-marker.flip-left .pin-label {
+      left: auto;
+      right: 17px;
+    }
+    input[type="range"] { accent-color: #38bdf8; }
+    .scrollbar-thin::-webkit-scrollbar { width: 5px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.3); border-radius: 4px; }
+    .cmd-active-glow {
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.95), 0 0 0 2px #fbbf24 !important;
+      transform: scale(1.04);
+      filter: brightness(1.22);
+      transition: all 0.16s ease;
+    }
+  </style>
+</head>
+<body class="relative w-full h-full overflow-hidden">
+
+  <!-- 3D Viewport -->
+  <div id="webgl-container"></div>
+
+  <!-- 3D Annotation Pins Overlay -->
+  <div id="pins-layer" class="absolute inset-0 pointer-events-none overflow-hidden z-10"></div>
+
+  <!-- Top Bar: Projections & Mode Switch -->
+  <header class="absolute top-2.5 left-2.5 right-2.5 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-xl px-3 py-1.5 pointer-events-auto flex items-center gap-2.5">
+      <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></div>
+      <div>
+        <span class="text-[10px] font-mono text-emerald-300">v2.3.7 • Odonata</span>
+        <h1 class="text-xs sm:text-sm font-bold tracking-tight text-slate-100 leading-tight">3D FOV Бабки <span class="text-sky-400 font-normal">(Anisoptera)</span></h1>
+        <p class="text-[10px] sm:text-[11px] text-slate-400 leading-tight">Дорсальна фовеа 0.24° • Оцелі • STMD</p>
+      </div>
+    </div>
+
+    <div class="glass rounded-xl p-1 pointer-events-auto flex flex-wrap items-center gap-1">
+      <button id="btn-view-orbit" class="view-btn px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950 transition">3D Орбіта</button>
+      <button id="btn-view-dorsal" class="view-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">1. Зверху</button>
+      <button id="btn-view-lateral" class="view-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">2. Збоку</button>
+      <button id="btn-view-frontal" class="view-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">3. Спереду</button>
+      <button id="btn-view-rear" class="view-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">4. Ззаду</button>
+      <button id="btn-premium-mode" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gradient-to-r from-amber-500 to-fuchsia-600 text-white shadow hover:brightness-110 transition">
+        Преміум: Зір бабки
+      </button>
+    </div>
+  </header>
+
+  <!-- Left Control Panel (Desktop) -->
+  <aside id="left-panel" class="absolute left-3 top-20 bottom-3 w-64 z-30 flex flex-col gap-2 pointer-events-none max-sm:hidden">
+    <div class="glass rounded-xl p-3 pointer-events-auto flex flex-col gap-2.5 overflow-y-auto scrollbar-thin">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Шари поля зору (FOV)</span>
+        <button id="btn-toggle-pins" class="text-[11px] text-sky-400 hover:underline">Мітки: УВІМК</button>
+      </div>
+
+      <div id="layer-toggles" class="flex flex-col gap-1.5 text-xs"></div>
+
+      <div class="pt-1 border-t border-slate-700/70">
+        <div class="flex justify-between text-[11px] text-slate-300 mb-1">
+          <span>Прозорість конусів</span>
+          <span id="opacity-val">32%</span>
+        </div>
+        <input id="slider-opacity" type="range" min="5" max="75" value="32" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+      </div>
+
+      <div class="pt-1 border-t border-slate-700/70 flex items-center justify-between text-xs">
+        <span class="text-slate-300">Помахи крил (протифаза)</span>
+        <button id="btn-flap-toggle" class="px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">Активно</button>
+      </div>
+    </div>
+
+    <!-- Annotation Inspector Card -->
+    <div id="inspector-card" class="glass rounded-xl p-3 pointer-events-auto">
+      <div class="flex items-center gap-2 mb-1">
+        <span id="insp-dot" class="w-3 h-3 rounded-full bg-amber-400"></span>
+        <h2 id="insp-title" class="text-xs font-bold text-slate-100">Дорсальна фовеа (0.24–0.3°)</h2>
+      </div>
+      <p id="insp-angle" class="text-[11px] font-semibold text-sky-300 mb-1">Сектор: +65° … +95° (Зеніт)</p>
+      <p id="insp-desc" class="text-[11px] text-slate-300 leading-relaxed">
+        Смуга збільшених оматидій (&lt;520 нм: синій 420 нм + УФ &lt;380 нм) з жовто-помаранчевим екрануючим пігментом для високого контрасту здобичі на тлі неба.
+      </p>
+    </div>
+  </aside>
+
+  <!-- Mobile Bottom Drawer (Layers + Inspector on <640px) -->
+  <div id="mob-drawer" class="sm:hidden hidden absolute bottom-16 left-2.5 right-2.5 z-30 glass rounded-xl p-3 space-y-2 max-h-60 overflow-y-auto scrollbar-thin">
+    <div class="flex items-center justify-between">
+      <span class="text-[11px] font-bold uppercase text-sky-300">Шари FOV та Інспектор</span>
+      <button id="btn-mob-pins" class="text-[11px] text-sky-400">Мітки: УВІМК</button>
+    </div>
+    <div id="mob-layer-toggles" class="grid grid-cols-2 gap-1.5 text-[11px]"></div>
+    <div class="pt-1 border-t border-slate-700/70">
+      <div class="flex justify-between text-[10px] text-slate-300">
+        <span>Прозорість конусів</span>
+        <span id="mob-opacity-val">32%</span>
+      </div>
+      <input id="mob-slider-opacity" type="range" min="5" max="75" value="32" class="w-full h-1.5 bg-slate-700 rounded-lg">
+    </div>
+    <div id="mob-insp-desc" class="text-[10px] text-slate-300 bg-slate-900/80 rounded-lg p-2 border border-slate-800">
+      Дорсальна фовеа (0.24–0.3°): &lt;520 нм (синій + УФ) + жовтий пігмент для пошуку здобичі на тлі неба.
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Quick Bar -->
+  <div class="sm:hidden absolute bottom-2.5 left-2.5 right-2.5 z-30 glass rounded-xl p-2 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <span id="mob-insp-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"></span>
+      <span id="mob-insp-title" class="text-[11px] font-semibold text-slate-200 truncate">Дорсальна фовеа (0.24–0.3°)</span>
+    </div>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btn-mob-layers" class="px-2 py-1 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-semibold">Шари</button>
+      <button id="btn-mob-flap" class="px-2 py-1 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[11px] font-semibold">Помахи</button>
+    </div>
+  </div>
+
+  <!-- PREMIUM MODE OVERLAY: Real Dragonfly FOV Camera + 360 Panorama Converter -->
+  <section id="premium-overlay" class="hidden absolute inset-0 z-40 bg-slate-950 flex flex-col">
+    <div class="glass px-2.5 py-2 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800">
+      <div class="flex items-center gap-1.5">
+        <span class="px-1.5 py-0.5 rounded bg-fuchsia-600/30 border border-fuchsia-400/50 text-fuchsia-200 text-[10px] font-bold uppercase">v2.3.7</span>
+        <h2 class="text-xs font-bold text-slate-100">Зір бабки • Реальний FOV</h2>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="btn-start-cam" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">Камера</button>
+        <button id="btn-pano-mode" style="background:#f59e0b;color:#020617;" class="px-2 py-1 rounded-lg text-[11px] font-bold transition">360° Пано</button>
+        <button id="btn-hud-collapse" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-sky-300 border border-slate-700">Фільтри</button>
+        <button id="btn-settings-toggle" style="background:#334155;color:#e2e8f0;" class="px-2 py-1 rounded-lg text-[11px] font-semibold border border-slate-700">Налаштування</button>
+        <button id="btn-close-premium" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200 hover:bg-slate-700 transition">Назад</button>
+      </div>
+    </div>
+
+    <div class="relative flex-1 overflow-hidden flex items-center justify-center bg-black">
+      <video id="cam-video" autoplay playsinline muted class="hidden"></video>
+      <canvas id="vision-canvas" class="w-full h-full object-contain"></canvas>
+
+      <!-- Compact Collapsible Live FOV Telemetry Strip & Translucent Tile -->
+      <div id="premium-top-strip" style="top:6px;left:6px;right:6px;z-index:25;padding:4px 8px;background:rgba(15,23,42,0.72);" class="absolute rounded-xl flex flex-wrap items-center justify-between gap-1 text-[9px]">
+        <div class="flex items-center gap-1.5 font-mono pointer-events-none">
+          <span id="hud-source" class="font-semibold text-amber-300">Демо</span>
+          <span class="text-slate-400">P:<b id="hud-pitch" class="text-slate-100">0°</b></span>
+          <span class="text-slate-400">R:<b id="hud-roll" class="text-slate-100">0°</b></span>
+          <span class="text-slate-400">Az:<b id="hud-yaw" class="text-slate-100">0°</b></span>
+          <span class="text-amber-300">S:<b id="hud-stmd-count">0</b></span>
+          <span style="color:#fb7185;">L:<b id="hud-lgmd-count">0</b></span>
+        </div>
+        <div class="flex items-center gap-1 font-mono">
+          <span id="hud-imu-badge" style="color:#38bdf8;" class="px-1 py-0.5 rounded bg-slate-800/80 text-[8px]">IMU:--</span>
+          <span id="hud-ffi-badge" style="color:#34d399;background:rgba(16,185,129,0.16);" class="px-1 py-0.5 rounded text-[8px] font-bold">FFI:OK</span>
+          <span id="hud-ocelli-badge" class="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px]">OCELLI</span>
+          <span id="hud-silicon-badge" class="px-1 py-0.5 rounded bg-slate-800 text-sky-300 text-[8px]">SoC:OK</span>
+          <span id="hud-voice-badge" class="hidden px-1 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[8px]">MIC</span>
+          <span id="hud-offline-badge" class="hidden px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px]">OFF</span>
+          <button id="btn-hud-tile-collapse" style="background:rgba(51,65,85,0.85);color:#cbd5e1;padding:1px 6px;" class="rounded text-[9px] font-bold">—</button>
+        </div>
+      </div>
+      <button id="premium-top-tile" style="top:6px;left:6px;z-index:25;padding:4px 8px;background:rgba(15,23,42,0.48);backdrop-filter:blur(6px);border:1px solid rgba(148,163,184,0.28);color:#e2e8f0;" class="hidden absolute rounded-lg text-[9px] font-mono">
+        HUD ▾ <span id="tile-summary">S:0 L:0</span>
+      </button>
+
+      <!-- Collapsible Filters & Gyro Sim Drawer (Collapsed by default on mobile to keep camera unobstructed) -->
+      <div id="premium-hud-panel" style="top:64px;left:8px;z-index:35;max-height:calc(100% - 110px);overflow-y:auto;" class="hidden absolute glass rounded-xl p-2.5 text-[10px] sm:text-[11px] space-y-1.5 w-52">
+        <div class="font-bold text-sky-300 uppercase tracking-wider text-[10px]">Оптичні шари бабки</div>
+        <div class="space-y-1">
+          <div class="flex items-center justify-between"><span class="text-slate-300">УФ-фільтр (&lt;520 нм)</span><input id="chk-uv" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-slate-300">Фасеткова мозаїка</span><input id="chk-mosaic" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-slate-300">STMD рух (200 Гц)</span><input id="chk-motion" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-slate-300">Оцелярний горизонт</span><input id="chk-ocelli" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-emerald-300">C-Core LPTC/IMU FFI</span><input id="chk-lptc-ffi" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-slate-300">Сітка FOV (BINO 40°)</span><input id="chk-fov-reticle" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-rose-300">LGMD зіткнення (looming)</span><input id="chk-lgmd" type="checkbox" checked class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-emerald-300">Голос Assist (офлайн)</span><input id="chk-voice-assist" type="checkbox" class="cursor-pointer"></div>
+          <button id="btn-export-fov-debug" class="w-full mt-1 px-2 py-1 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-semibold hover:bg-sky-500/30">Експорт Debug JSON</button>
+        </div>
+        <div class="pt-1 border-t border-slate-700/70">
+          <div class="text-[9px] text-slate-400 mb-0.5">Тест нахилу/крену (ПК):</div>
+          <label class="flex justify-between text-[10px]"><span>Нахил</span><span id="sim-pitch-lbl">0°</span></label>
+          <input id="sim-pitch" type="range" min="-45" max="45" value="0" class="w-full h-1">
+          <label class="flex justify-between text-[10px] mt-0.5"><span>Крен</span><span id="sim-roll-lbl">0°</span></label>
+          <input id="sim-roll" type="range" min="-45" max="45" value="0" class="w-full h-1">
+        </div>
+      </div>
+
+      <!-- Settings Panel: Auto B&W Photo + Offline Voice Control + Keyword Training -->
+      <div id="settings-panel" style="top:64px;right:8px;z-index:36;max-height:calc(100% - 110px);overflow-y:auto;width:236px;" class="hidden absolute glass rounded-xl p-2.5 text-[10px] space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-amber-300 uppercase tracking-wider text-[10px]">Налаштування v2.3.7</span>
+          <button id="btn-settings-close" class="text-slate-400 text-xs font-bold px-1">✕</button>
+        </div>
+        <div class="space-y-1.5 border-t border-slate-700/70 pt-1.5">
+          <div class="flex items-center justify-between"><span class="text-slate-200">Авто Ч/Б фото (LGMD/STMD)</span><input id="chk-auto-bw" type="checkbox" class="cursor-pointer"></div>
+          <div class="flex items-center justify-between"><span class="text-sky-300">Голосове керування (офлайн)</span><input id="chk-voice-cmd" type="checkbox" class="cursor-pointer"></div>
+          <button id="btn-bw-snap" style="background:#334155;color:#f8fafc;" class="w-full py-1 rounded text-[10px] font-semibold">Зробити Ч/Б фото зараз</button>
+        </div>
+        <div class="space-y-1.5 border-t border-slate-700/70 pt-1.5">
+          <div class="font-bold text-emerald-300 text-[10px]">Ключове слово для Ч/Б фото</div>
+          <div class="flex gap-1">
+            <input id="inp-voice-keyword" type="text" value="бабка" style="background:#0f172a;color:#f8fafc;border:1px solid #475569;" class="flex-1 rounded px-1.5 py-1 text-[10px]">
+            <button id="btn-save-keyword" style="background:#0ea5e9;color:#020617;" class="px-2 py-1 rounded text-[10px] font-bold">OK</button>
+          </div>
+          <button id="btn-train-keyword" style="background:#10b981;color:#020617;" class="w-full py-1 rounded text-[10px] font-bold">Тренувати голос (3×)</button>
+          <button id="btn-operator-train" style="background:#f59e0b;color:#020617;" class="w-full py-1 rounded text-[10px] font-bold">Навчання оператора (6 кроків)</button>
+          <div id="operator-train-bar" class="hidden w-full h-1.5 rounded bg-slate-800 overflow-hidden">
+            <div id="operator-train-fill" style="width:0%;background:#38bdf8;" class="h-full transition-all"></div>
+          </div>
+          <div id="voice-train-status" class="text-[9px] text-slate-400 leading-tight">Команди: «фото» / ключ-слово, «пано», «старт», «стоп», «конвертуй»</div>
+        </div>
+      </div>
+
+      <!-- 360 Continuous Seamless Video-Sweep Panorama Bar -->
+      <div id="pano-capture-bar" style="bottom:8px;left:8px;right:8px;z-index:30;" class="hidden absolute glass rounded-xl p-2.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-[11px] font-bold text-amber-300">360° Безшовний відео-прохід → Зір бабки</div>
+            <div class="text-[10px] text-slate-300">Покриття: <b id="pano-sector-count">0%</b> • Кадрів зшито: <b id="pano-frame-count">0</b></div>
+          </div>
+          <span id="pano-rec-badge" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] font-mono">ПАУЗА</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div id="pano-coverage-fill" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all" style="width:0%"></div>
+        </div>
+        <canvas id="pano-preview-strip" width="360" height="60" class="w-full h-12 rounded-lg bg-slate-900 border border-slate-700"></canvas>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="btn-pano-rec" style="background:#e11d48;color:#ffffff;" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold">Запис 360° відео</button>
+          <label class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-sky-500 text-slate-950 cursor-pointer">
+            Завантажити пано
+            <input id="pano-file-input" type="file" accept="image/*" class="hidden">
+          </label>
+          <button id="btn-pano-convert" disabled class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500 text-slate-950 disabled:opacity-40">Конвертувати</button>
+          <button id="btn-pano-reset" class="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200">Скинути</button>
+        </div>
+        <label class="flex items-center gap-1.5 text-[10px] text-amber-200 cursor-pointer">
+          <input id="chk-fast-shutter" type="checkbox" checked class="cursor-pointer">
+          <span>Швидкий затвор (сирі кадри → зір бабки після зшивки)</span>
+        </label>
+      </div>
+
+      <!-- 360 Converted Dragonfly Vision Result Viewer -->
+      <div id="pano-result-view" class="hidden absolute inset-0 z-30 bg-slate-950 flex flex-col">
+        <div class="glass px-2.5 py-2 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800">
+          <span class="text-xs font-bold text-emerald-300">360° Зір бабки (конвертовано)</span>
+          <div class="flex items-center gap-1">
+            <button id="btn-pano-mode-flat" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950">360° Розгортка</button>
+            <button id="btn-pano-mode-pan" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200">Огляд (свайп)</button>
+            <button id="btn-pano-export" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-500 text-slate-950">Зберегти PNG</button>
+            <button id="btn-pano-close-res" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200">Закрити</button>
+          </div>
+        </div>
+        <div class="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+          <canvas id="pano-output-canvas" class="w-full h-full object-contain touch-none"></canvas>
+          <div class="absolute bottom-2 left-2 right-2 glass rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 pointer-events-none flex flex-wrap justify-between gap-1">
+            <span><b class="text-amber-300">Верх:</b> Дорсальна фовеа 0.24° (&lt;520 нм)</span>
+            <span><b class="text-sky-300">Центр:</b> BINO 40°</span>
+            <span><b class="text-slate-400">Краї ±164°:</b> Сліпа зона (~32°)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Live FOV Legend (hidden when 360 capture bar is open) -->
+      <div id="live-fov-legend" style="bottom:8px;left:8px;right:8px;z-index:15;" class="absolute sm:left-auto sm:max-w-sm glass rounded-xl px-2.5 py-1 text-[10px] text-slate-300 pointer-events-none">
+        <span class="text-amber-300 font-semibold">Дорсально (0.24°):</span> &lt;520 нм + жовтий пігмент • <span class="text-emerald-300 font-semibold">Вентрально:</span> 518–550 нм + оцелі
+      </div>
+    </div>
+  </section>
+
+  <script>
+    // ==========================================
+    // 0. INTERACTION TELEMETRY LOGGER
+    // ==========================================
+    const UI_LOG_STORAGE_KEY = 'meganevra_ui_events_v2';
+    function logUiEvent(action, target, detail) {
+      const ev = {
+        ts_ms: Date.now(),
+        source: 'dragonfly_fov_3d',
+        action: action,
+        target: target
+      };
+      if (detail !== undefined && detail !== null && detail !== '') {
+        ev.detail = String(detail);
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.logUiEvent === 'function') {
+        try { window.AndroidBridge.logUiEvent(JSON.stringify(ev)); } catch (_) {}
+      }
+      try {
+        const arr = JSON.parse(localStorage.getItem(UI_LOG_STORAGE_KEY) || '[]');
+        arr.push(ev);
+        if (arr.length > 500) arr.splice(0, arr.length - 500);
+        localStorage.setItem(UI_LOG_STORAGE_KEY, JSON.stringify(arr));
+      } catch (_) {}
+    }
+
+    logUiEvent('page_open', 'dragonfly_fov_3d', 'v2.3.7');
+    if (window.AndroidBridge && typeof window.AndroidBridge.resetMotionGridNative === 'function') window.AndroidBridge.resetMotionGridNative();
+
+    // ==========================================
+    // 1. FOV LAYER DEFINITIONS & ANNOTATIONS
+    // ==========================================
+    const FOV_LAYERS = [
+      {
+        id: 'left', name: 'Ліве око (монокулярно)', color: '#3b82f6', hex: 0x3b82f6,
+        angle: 'Азимут: −165° … +20° (~185°)',
+        desc: 'Охоплює всю ліву півсферу, перекриваючись із правим оком спереду та в зеніті (~30 000 оматидій на обидва ока).',
+        pinPos: [-2.1, 0.2, 0.2], visible: true
+      },
+      {
+        id: 'right', name: 'Праве око (монокулярно)', color: '#10b981', hex: 0x10b981,
+        angle: 'Азимут: −20° … +165° (~185°)',
+        desc: 'Охоплює праву півсферу, забезпечуючи майже 360° безперервний огляд.',
+        pinPos: [2.1, 0.2, 0.2], visible: true
+      },
+      {
+        id: 'bino', name: 'Бінокулярне перекриття', color: '#8b5cf6', hex: 0x8b5cf6,
+        angle: 'Сектор: ~30–40° попереду та вгорі',
+        desc: 'Зона спільного огляду обох очей для точного перехоплення здобичі (>90% успішності полювання).',
+        pinPos: [0, 0.4, 2.1], visible: true
+      },
+      {
+        id: 'fovea', name: 'Дорсальна фовеа (0.24–0.3°)', color: '#f59e0b', hex: 0xf59e0b,
+        angle: 'Елевація: +65° … +95° (Δφ ≈ 0.24°)',
+        desc: 'Смуга збільшених оматидій (<520 нм: синій 420 нм + УФ <380 нм) з жовто-помаранчевим пігментом (>580 нм) для високого SNR на тлі неба.',
+        pinPos: [0, 2.2, 0.3], visible: true
+      },
+      {
+        id: 'ventral', name: 'Вентральний сектор (1.5–2°)', color: '#0ea5e9', hex: 0x0ea5e9,
+        angle: 'Елевація: −70° … +15° (518–550 нм)',
+        desc: 'Нижній широкий спектр (УФ + зелений/бурштин) для оптичного потоку землі, води та орієнтації за горизонтом.',
+        pinPos: [0, -1.0, 1.9], visible: true
+      },
+      {
+        id: 'blind', name: 'Сліпа зона', color: '#94a3b8', hex: 0x64748b,
+        angle: 'Конус ~20–30° ззаду і під ротом',
+        desc: 'Єдина ділянка простору, затінена власним грудним відділом, основою крил та ротовим апаратом.',
+        pinPos: [0, -0.5, -2.0], visible: true
+      }
+    ];
+
+    let currentOpacity = 0.32;
+    let showPins = true;
+    let flapEnabled = true;
+
+    // ==========================================
+    // 2. THREE.JS SCENE & PROCEDURAL DRAGONFLY
+    // ==========================================
+    const container = document.getElementById('webgl-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    scene.fog = new THREE.FogExp2(0x0b1120, 0.045);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    let camTarget = new THREE.Vector3(0, 0.1, 0);
+    function quatFromSpherical(theta, phi) {
+      const m = new THREE.Matrix4();
+      const pos = new THREE.Vector3(
+        Math.sin(phi) * Math.sin(theta),
+        Math.cos(phi),
+        Math.sin(phi) * Math.cos(theta)
+      );
+      m.lookAt(pos, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0));
+      return new THREE.Quaternion().setFromRotationMatrix(m);
+    }
+    let camQuat = quatFromSpherical(0.75, 1.05);
+    let camRadius = 7.2;
+    let desiredQuat = null;
+    let desiredRadius = null;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    container.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.65));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    keyLight.position.set(5, 8, 6);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    rimLight.position.set(-6, -3, -5);
+    scene.add(rimLight);
+
+    const gridHelper = new THREE.GridHelper(12, 24, 0x1e293b, 0x111827);
+    gridHelper.position.y = -2.6;
+    scene.add(gridHelper);
+
+    function createChitinTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      const grad = ctx.createLinearGradient(0, 0, 256, 256);
+      grad.addColorStop(0, '#0f766e');
+      grad.addColorStop(0.5, '#047857');
+      grad.addColorStop(1, '#1e3a8a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillRect(0, y, 256, 8);
+      }
+      return new THREE.CanvasTexture(c);
+    }
+
+    function createWingTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 192;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 512, 192);
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(0, 96);
+      ctx.quadraticCurveTo(180, 12, 490, 48);
+      ctx.quadraticCurveTo(510, 96, 460, 152);
+      ctx.quadraticCurveTo(200, 180, 0, 112);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.78)';
+      ctx.lineWidth = 2.2;
+      for (let v = 0; v < 5; v++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 98 + (v - 2) * 5);
+        ctx.quadraticCurveTo(230, 35 + v * 26, 475 - v * 12, 52 + v * 22);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+      for (let x = 24; x < 470; x += 22) {
+        ctx.beginPath();
+        ctx.moveTo(x, 45);
+        ctx.lineTo(x - 6, 150);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
+      ctx.fillRect(390, 36, 42, 14);
+      return new THREE.CanvasTexture(c);
+    }
+
+    const chitinTex = createChitinTexture();
+    const wingTex = createWingTexture();
+    const bodyMat = new THREE.MeshStandardMaterial({ map: chitinTex, roughness: 0.28, metalness: 0.58 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.4 });
+
+    const dragonfly = new THREE.Group();
+    scene.add(dragonfly);
+    const headCenter = new THREE.Vector3(0, 0.1, 0.65);
+
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 16), bodyMat);
+    thorax.scale.set(0.95, 1.05, 1.45);
+    thorax.position.set(0, 0.02, 0.2);
+    thorax.rotation.x = 0.25;
+    dragonfly.add(thorax);
+
+    for (let i = 0; i < 10; i++) {
+      const r = 0.095 - i * 0.0055;
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.9, r, 0.22, 12), i % 2 === 0 ? bodyMat : darkMat);
+      seg.rotation.x = Math.PI / 2;
+      seg.position.set(0, -0.02 - i * 0.004, -0.18 - i * 0.21);
+      dragonfly.add(seg);
+    }
+
+    const headGroup = new THREE.Group();
+    headGroup.position.copy(headCenter);
+    dragonfly.add(headGroup);
+
+    const dorsalEyeMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x451a03, roughness: 0.2, metalness: 0.65 });
+    const ventralEyeMat = new THREE.MeshStandardMaterial({ color: 0x0d9488, emissive: 0x042f2e, roughness: 0.25, metalness: 0.55 });
+
+    [-1, 1].forEach(side => {
+      const eyeTop = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.48), dorsalEyeMat);
+      eyeTop.position.set(side * 0.085, 0.015, 0);
+      eyeTop.scale.set(1.0, 1.15, 1.1);
+      headGroup.add(eyeTop);
+
+      const eyeBot = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 14, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52), ventralEyeMat);
+      eyeBot.position.set(side * 0.085, 0.015, 0);
+      eyeBot.scale.set(1.0, 1.15, 1.1);
+      headGroup.add(eyeBot);
+    });
+
+    const ocellusMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    [[0, 0.09, 0.14], [-0.04, 0.07, 0.14], [0.04, 0.07, 0.14]].forEach(p => {
+      const oc = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), ocellusMat);
+      oc.position.set(p[0], p[1], p[2]);
+      headGroup.add(oc);
+    });
+
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+    [-1, 1].forEach(side => {
+      for (let l = 0; l < 3; l++) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.008, 0.34, 6), legMat);
+        leg.position.set(side * 0.12, -0.18, 0.34 - l * 0.11);
+        leg.rotation.z = side * 0.45;
+        leg.rotation.x = 0.65;
+        dragonfly.add(leg);
+      }
+    });
+
+    const wingMat = new THREE.MeshBasicMaterial({ map: wingTex, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+    const wingPivots = [];
+    const wingSpecs = [
+      { side: -1, z: 0.30, len: 2.05, width: 0.48, phase: 0 },
+      { side: 1,  z: 0.30, len: 2.05, width: 0.48, phase: 0 },
+      { side: -1, z: 0.08, len: 1.95, width: 0.56, phase: Math.PI },
+      { side: 1,  z: 0.08, len: 1.95, width: 0.56, phase: Math.PI }
+    ];
+
+    wingSpecs.forEach(spec => {
+      const pivot = new THREE.Group();
+      pivot.position.set(spec.side * 0.16, 0.14, spec.z);
+      const geo = new THREE.PlaneGeometry(spec.len, spec.width);
+      geo.translate(spec.side * spec.len / 2, 0, 0);
+      if (spec.side < 0) geo.scale(-1, 1, 1);
+      const mesh = new THREE.Mesh(geo, wingMat);
+      mesh.rotation.x = -Math.PI / 2;
+      if (spec.side < 0) mesh.rotation.y = Math.PI;
+      pivot.add(mesh);
+      dragonfly.add(pivot);
+      wingPivots.push({ pivot, spec });
+    });
+
+    // ==========================================
+    // 3. 3D VOLUMETRIC FOV CONES / SHELLS
+    // ==========================================
+    const fovGroup = new THREE.Group();
+    fovGroup.position.copy(headCenter);
+    scene.add(fovGroup);
+
+    const fovMeshes = {};
+    const R = 2.4;
+
+    function makeSectorShell(r, phiStart, phiLength, thetaStart, thetaLength, colorHex, opacity, wireframe = false) {
+      const geo = new THREE.SphereGeometry(r, 32, 20, phiStart, phiLength, thetaStart, thetaLength);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: wireframe ? 0.25 : opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        wireframe: wireframe
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      // +PI/2 maps phi=0 -> +Z (Forward), +PI/2 -> +X (Left), -PI/2 -> -X (Right), PI -> -Z (Rear)
+      mesh.rotation.y = Math.PI / 2;
+      return mesh;
+    }
+
+    fovMeshes.left = makeSectorShell(R, -0.35, Math.PI - 0.28 + 0.35, 0.15, Math.PI * 0.75, 0x3b82f6, currentOpacity);
+    fovMeshes.right = makeSectorShell(R, -(Math.PI - 0.28), Math.PI - 0.28 + 0.35, 0.15, Math.PI * 0.75, 0x10b981, currentOpacity);
+    fovMeshes.bino = makeSectorShell(R * 1.03, -0.35, 0.70, 0.2, Math.PI * 0.62, 0x8b5cf6, currentOpacity * 1.25);
+    fovMeshes.fovea = makeSectorShell(R * 1.06, -Math.PI * 0.75, Math.PI * 1.5, 0.0, 0.38, 0xf59e0b, currentOpacity * 1.35);
+    fovMeshes.ventral = makeSectorShell(R * 0.96, -Math.PI * 0.78, Math.PI * 1.56, Math.PI * 0.52, Math.PI * 0.36, 0x0ea5e9, currentOpacity * 0.8);
+    fovMeshes.blind = makeSectorShell(R * 0.98, Math.PI - 0.28, 0.56, 0.4, Math.PI * 0.65, 0x64748b, 0.24, true);
+
+    Object.values(fovMeshes).forEach(m => fovGroup.add(m));
+
+    // ==========================================
+    // 4. UI: LAYERS, PINS, MOBILE DRAWER & INSPECTOR
+    // ==========================================
+    const togglesDiv = document.getElementById('layer-toggles');
+    const mobTogglesDiv = document.getElementById('mob-layer-toggles');
+    const pinsLayer = document.getElementById('pins-layer');
+    const pinElements = {};
+    const desktopCheckboxes = {};
+    const mobileCheckboxes = {};
+
+    function selectLayer(layer, triggerSource = 'ui') {
+      document.getElementById('insp-dot').style.backgroundColor = layer.color;
+      document.getElementById('insp-title').textContent = layer.name;
+      document.getElementById('insp-angle').textContent = layer.angle;
+      document.getElementById('insp-desc').textContent = layer.desc;
+      document.getElementById('mob-insp-dot').style.backgroundColor = layer.color;
+      document.getElementById('mob-insp-title').textContent = layer.name;
+      document.getElementById('mob-insp-desc').textContent = `${layer.angle} — ${layer.desc}`;
+
+      Object.entries(fovMeshes).forEach(([id, mesh]) => {
+        if (!mesh.material.wireframe) {
+          mesh.material.opacity = id === layer.id ? Math.min(0.75, currentOpacity * 1.7) : currentOpacity;
+        }
+      });
+      logUiEvent('select_layer', layer.id, triggerSource);
+    }
+
+    function setLayerVisibility(layer, visible) {
+      layer.visible = visible;
+      fovMeshes[layer.id].visible = visible;
+      pinElements[layer.id].style.display = (visible && showPins) ? 'block' : 'none';
+      if (desktopCheckboxes[layer.id]) desktopCheckboxes[layer.id].checked = visible;
+      if (mobileCheckboxes[layer.id]) mobileCheckboxes[layer.id].checked = visible;
+      logUiEvent('toggle_layer', layer.id, visible ? 'visible' : 'hidden');
+    }
+
+    FOV_LAYERS.forEach(layer => {
+      // Desktop Toggle row
+      const row = document.createElement('div');
+      row.className = 'flex items-center justify-between gap-2 p-1.5 rounded-lg hover:bg-slate-800/70 cursor-pointer transition';
+      row.innerHTML = `
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${layer.color}"></span>
+          <span class="truncate text-slate-200">${layer.name}</span>
+        </div>
+        <input type="checkbox" checked class="cursor-pointer shrink-0">
+      `;
+      const chk = row.querySelector('input');
+      desktopCheckboxes[layer.id] = chk;
+      chk.addEventListener('click', e => {
+        e.stopPropagation();
+        setLayerVisibility(layer, chk.checked);
+      });
+      row.addEventListener('click', () => selectLayer(layer, 'desktop_panel'));
+      togglesDiv.appendChild(row);
+
+      // Mobile Toggle chip
+      const mRow = document.createElement('div');
+      mRow.className = 'flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-slate-900/70 border border-slate-800 cursor-pointer';
+      mRow.innerHTML = `
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${layer.color}"></span>
+          <span class="truncate text-slate-200">${layer.name.split(' ')[0]}</span>
+        </div>
+        <input type="checkbox" checked class="shrink-0">
+      `;
+      const mChk = mRow.querySelector('input');
+      mobileCheckboxes[layer.id] = mChk;
+      mChk.addEventListener('click', e => {
+        e.stopPropagation();
+        setLayerVisibility(layer, mChk.checked);
+      });
+      mRow.addEventListener('click', () => selectLayer(layer, 'mobile_drawer'));
+      mobTogglesDiv.appendChild(mRow);
+
+      // 3D Annotation Pin
+      const pin = document.createElement('div');
+      pin.className = 'pin-marker pointer-events-auto';
+      pin.innerHTML = `<div class="pin-dot" style="background:${layer.color}"></div><div class="pin-label">${layer.name.split(' ')[0]}</div>`;
+      pin.addEventListener('click', () => selectLayer(layer, 'pin_3d'));
+      pinsLayer.appendChild(pin);
+      pinElements[layer.id] = pin;
+    });
+
+    function updateOpacity(val) {
+      currentOpacity = Number(val) / 100;
+      document.getElementById('opacity-val').textContent = val + '%';
+      document.getElementById('mob-opacity-val').textContent = val + '%';
+      document.getElementById('slider-opacity').value = val;
+      document.getElementById('mob-slider-opacity').value = val;
+      Object.values(fovMeshes).forEach(m => { if (!m.material.wireframe) m.material.opacity = currentOpacity; });
+    }
+    document.getElementById('slider-opacity').addEventListener('input', e => updateOpacity(e.target.value));
+    document.getElementById('slider-opacity').addEventListener('change', e => logUiEvent('slider_opacity', 'desktop', e.target.value + '%'));
+    document.getElementById('mob-slider-opacity').addEventListener('input', e => updateOpacity(e.target.value));
+    document.getElementById('mob-slider-opacity').addEventListener('change', e => logUiEvent('slider_opacity', 'mobile', e.target.value + '%'));
+
+    function togglePins() {
+      showPins = !showPins;
+      const txt = showPins ? 'Мітки: УВІМК' : 'Мітки: ВИМК';
+      document.getElementById('btn-toggle-pins').textContent = txt;
+      document.getElementById('btn-mob-pins').textContent = txt;
+      FOV_LAYERS.forEach(l => {
+        pinElements[l.id].style.display = (showPins && l.visible) ? 'block' : 'none';
+      });
+      logUiEvent('toggle_pins', 'pins', showPins ? 'on' : 'off');
+    }
+    document.getElementById('btn-toggle-pins').addEventListener('click', togglePins);
+    document.getElementById('btn-mob-pins').addEventListener('click', togglePins);
+
+    function toggleFlap() {
+      flapEnabled = !flapEnabled;
+      document.getElementById('btn-flap-toggle').textContent = flapEnabled ? 'Активно' : 'Пауза';
+      document.getElementById('btn-mob-flap').textContent = flapEnabled ? 'Помахи' : 'Пауза';
+      logUiEvent('toggle_flap', 'wings', flapEnabled ? 'active' : 'paused');
+    }
+    document.getElementById('btn-flap-toggle').addEventListener('click', toggleFlap);
+    document.getElementById('btn-mob-flap').addEventListener('click', toggleFlap);
+
+    document.getElementById('btn-mob-layers').addEventListener('click', () => {
+      const dr = document.getElementById('mob-drawer');
+      const open = dr.classList.toggle('hidden') === false;
+      logUiEvent('toggle_mobile_drawer', 'mob-drawer', open ? 'open' : 'close');
+    });
+
+    // ==========================================
+    // 5. CAMERA PRESETS & ORBIT CONTROLS
+    // ==========================================
+    function setActiveViewBtn(id) {
+      document.querySelectorAll('.view-btn').forEach(btn => {
+        btn.className = btn.id === id
+          ? 'view-btn px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950 transition'
+          : 'view-btn px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition';
+      });
+    }
+
+    document.getElementById('btn-view-orbit').addEventListener('click', () => {
+      setActiveViewBtn('btn-view-orbit');
+      desiredQuat = quatFromSpherical(0.75, 1.05);
+      desiredRadius = 7.2;
+      logUiEvent('view_preset', 'btn-view-orbit', '3D Orbit');
+    });
+    document.getElementById('btn-view-dorsal').addEventListener('click', () => {
+      setActiveViewBtn('btn-view-dorsal');
+      desiredQuat = quatFromSpherical(0.0, 0.04);
+      desiredRadius = 7.5;
+      logUiEvent('view_preset', 'btn-view-dorsal', 'Dorsal');
+    });
+    document.getElementById('btn-view-lateral').addEventListener('click', () => {
+      setActiveViewBtn('btn-view-lateral');
+      desiredQuat = quatFromSpherical(Math.PI / 2, Math.PI / 2);
+      desiredRadius = 7.2;
+      logUiEvent('view_preset', 'btn-view-lateral', 'Lateral');
+    });
+    document.getElementById('btn-view-frontal').addEventListener('click', () => {
+      setActiveViewBtn('btn-view-frontal');
+      desiredQuat = quatFromSpherical(0.0, Math.PI / 2);
+      desiredRadius = 6.8;
+      logUiEvent('view_preset', 'btn-view-frontal', 'Frontal');
+    });
+    document.getElementById('btn-view-rear').addEventListener('click', () => {
+      setActiveViewBtn('btn-view-rear');
+      desiredQuat = quatFromSpherical(Math.PI, Math.PI / 2);
+      desiredRadius = 7.2;
+      logUiEvent('view_preset', 'btn-view-rear', 'Rear');
+    });
+
+    const activePointers = new Map();
+    let prevPinchDist = null;
+    let dragMoved = false;
+    const domEl = renderer.domElement;
+    const qYaw = new THREE.Quaternion(), qPitch = new THREE.Quaternion();
+    const axisUp = new THREE.Vector3(), axisRight = new THREE.Vector3();
+
+    domEl.addEventListener('pointerdown', e => {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      dragMoved = false;
+      desiredQuat = null;
+      desiredRadius = null;
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        prevPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
+    });
+
+    function handlePointerUp(e) {
+      if (activePointers.has(e.pointerId)) {
+        if (activePointers.size === 1 && dragMoved) {
+          const euler = new THREE.Euler().setFromQuaternion(camQuat, 'YXZ');
+          logUiEvent('orbit_drag_end', 'webgl_canvas', `yaw=${euler.y.toFixed(2)},pitch=${euler.x.toFixed(2)}`);
+        }
+        activePointers.delete(e.pointerId);
+      }
+      if (activePointers.size < 2) prevPinchDist = null;
+    }
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+
+    window.addEventListener('pointermove', e => {
+      if (!activePointers.has(e.pointerId)) return;
+      const prev = activePointers.get(e.pointerId);
+      const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 1) {
+        if (Math.abs(dx) + Math.abs(dy) > 2) dragMoved = true;
+        axisUp.set(0, 1, 0).applyQuaternion(camQuat);
+        axisRight.set(1, 0, 0).applyQuaternion(camQuat);
+        qYaw.setFromAxisAngle(axisUp, -dx * 0.0075);
+        qPitch.setFromAxisAngle(axisRight, -dy * 0.0075);
+        camQuat.premultiply(qYaw).premultiply(qPitch).normalize();
+      } else if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (prevPinchDist !== null) {
+          camRadius = Math.max(3.4, Math.min(13.0, camRadius - (dist - prevPinchDist) * 0.015));
+        }
+        prevPinchDist = dist;
+      }
+    });
+
+    let lastWheelLog = 0;
+    domEl.addEventListener('wheel', e => {
+      camRadius = Math.max(3.4, Math.min(13.0, camRadius + e.deltaY * 0.005));
+      const now = Date.now();
+      if (now - lastWheelLog > 800) {
+        lastWheelLog = now;
+        logUiEvent('zoom_wheel', 'webgl_canvas', `r=${camRadius.toFixed(2)}`);
+      }
+    }, { passive: true });
+
+    // ==========================================
+    // 6. PREMIUM MODE: REAL FOV CAMERA + 360 PANO CONVERTER
+    // ==========================================
+    const premiumOverlay = document.getElementById('premium-overlay');
+    const camVideo = document.getElementById('cam-video');
+    const visionCanvas = document.getElementById('vision-canvas');
+    const vCtx = visionCanvas.getContext('2d', { willReadFrequently: true });
+    const offCanvas = document.createElement('canvas');
+    const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+    let premiumActive = false;
+    let camStream = null;
+    let prevFrameData = null;
+    let hudExpanded = false;
+    let gyroState = { pitch: 0, roll: 0, yaw: 0, hasRealSensor: false };
+
+    function handleOrientation(e) {
+      if (e.beta !== null && e.gamma !== null) {
+        gyroState.hasRealSensor = true;
+        gyroState.pitch = Math.max(-45, Math.min(45, e.beta - 45));
+        gyroState.roll = Math.max(-45, Math.min(45, e.gamma));
+        gyroState.yaw = e.alpha !== null ? e.alpha : 0;
+      }
+    }
+
+    document.getElementById('sim-pitch').addEventListener('input', e => {
+      gyroState.hasRealSensor = false;
+      gyroState.pitch = Number(e.target.value);
+      document.getElementById('sim-pitch-lbl').textContent = e.target.value + '°';
+    });
+    document.getElementById('sim-pitch').addEventListener('change', e => logUiEvent('slider_pitch', 'sim-pitch', e.target.value + '°'));
+
+    document.getElementById('sim-roll').addEventListener('input', e => {
+      gyroState.hasRealSensor = false;
+      gyroState.roll = Number(e.target.value);
+      document.getElementById('sim-roll-lbl').textContent = e.target.value + '°';
+    });
+    document.getElementById('sim-roll').addEventListener('change', e => logUiEvent('slider_roll', 'sim-roll', e.target.value + '°'));
+
+    document.getElementById('chk-uv').addEventListener('change', e => logUiEvent('toggle_uv_filter', 'chk-uv', e.target.checked));
+    document.getElementById('chk-mosaic').addEventListener('change', e => logUiEvent('toggle_mosaic', 'chk-mosaic', e.target.checked));
+    document.getElementById('chk-motion').addEventListener('change', e => logUiEvent('toggle_motion_stmd', 'chk-motion', e.target.checked));
+    document.getElementById('chk-ocelli').addEventListener('change', e => logUiEvent('toggle_ocelli_lock', 'chk-ocelli', e.target.checked));
+    document.getElementById('chk-fov-reticle').addEventListener('change', e => logUiEvent('toggle_fov_reticle', 'chk-fov-reticle', e.target.checked));
+
+    document.getElementById('btn-hud-collapse').addEventListener('click', e => {
+      hudExpanded = !hudExpanded;
+      document.getElementById('premium-hud-panel').classList.toggle('hidden', !hudExpanded);
+      e.target.textContent = hudExpanded ? 'Сховати' : 'Фільтри';
+      logUiEvent('toggle_hud_collapse', 'premium-hud-panel', hudExpanded ? 'expanded' : 'collapsed');
+    });
+
+    document.getElementById('btn-premium-mode').addEventListener('click', () => {
+      premiumActive = true;
+      premiumOverlay.classList.remove('hidden');
+      logUiEvent('open_premium_mode', 'btn-premium-mode');
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        DeviceOrientationEvent.requestPermission().then(res => {
+          if (res === 'granted') window.addEventListener('deviceorientation', handleOrientation);
+        }).catch(() => {});
+      } else {
+        window.addEventListener('deviceorientation', handleOrientation);
+      }
+    });
+
+    document.getElementById('btn-close-premium').addEventListener('click', () => {
+      premiumActive = false;
+      premiumOverlay.classList.add('hidden');
+      logUiEvent('close_premium_mode', 'btn-close-premium');
+      if (camStream) {
+        camStream.getTracks().forEach(t => t.stop());
+        camStream = null;
+      }
+    });
+
+    document.getElementById('btn-start-cam').addEventListener('click', async () => {
+      logUiEvent('start_camera_click', 'btn-start-cam');
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        camVideo.srcObject = camStream;
+        await camVideo.play();
+        document.getElementById('hud-source').textContent = 'Камера';
+        document.getElementById('hud-source').className = 'font-semibold text-emerald-300';
+        logUiEvent('start_camera_ok', 'cam-video');
+      } catch (err) {
+        document.getElementById('hud-source').textContent = 'Демо';
+        logUiEvent('start_camera_fail', 'cam-video', err.name || 'denied');
+      }
+    });
+
+    // --- 360° SEAMLESS CONTINUOUS VIDEO-SWEEP & DRAGONFLY CONVERSION ---
+    const PANO_W = 1440, PANO_H = 480;
+    const panoSourceCanvas = document.createElement('canvas');
+    panoSourceCanvas.width = PANO_W; panoSourceCanvas.height = PANO_H;
+    const panoSrcCtx = panoSourceCanvas.getContext('2d', { willReadFrequently: true });
+
+    const panoDragonflyCanvas = document.createElement('canvas');
+    panoDragonflyCanvas.width = PANO_W; panoDragonflyCanvas.height = PANO_H;
+    const panoDfCtx = panoDragonflyCanvas.getContext('2d', { willReadFrequently: true });
+
+    const panoPreviewStrip = document.getElementById('pano-preview-strip');
+    const panoPrevCtx = panoPreviewStrip.getContext('2d');
+    const panoOutCanvas = document.getElementById('pano-output-canvas');
+    const panoOutCtx = panoOutCanvas.getContext('2d');
+
+    // Continuous weighted-accumulation buffers (eliminates hard seams!)
+    const accumR = new Float32Array(PANO_W * PANO_H);
+    const accumG = new Float32Array(PANO_W * PANO_H);
+    const accumB = new Float32Array(PANO_W * PANO_H);
+    const accumW = new Float32Array(PANO_W * PANO_H);
+    const degCovered = new Uint8Array(360);
+
+    let panoModeActive = false;
+    let panoRecording = false;
+    let panoFramesStitched = 0;
+    let panoDemoYaw = 0;
+    let panoViewMode = 'flat';
+    let panoPanOffset = 0;
+    let rawSweepFrames = [];
+    let lastRawSweepYaw = -999;
+
+    function updatePanoProgressUI() {
+      let coveredCount = 0;
+      for (let i = 0; i < 360; i++) if (degCovered[i]) coveredCount++;
+      const pct = Math.round((coveredCount / 360) * 100);
+      document.getElementById('pano-sector-count').textContent = `${pct}%`;
+      document.getElementById('pano-frame-count').textContent = String(panoFramesStitched);
+      document.getElementById('pano-coverage-fill').style.width = `${pct}%`;
+      document.getElementById('btn-pano-convert').disabled = coveredCount < 20;
+    }
+
+    document.getElementById('pano-file-input').addEventListener('change', e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const img = new Image();
+        img.onload = () => {
+          panoRecording = false;
+          panoSrcCtx.fillStyle = '#0b1120';
+          panoSrcCtx.fillRect(0, 0, PANO_W, PANO_H);
+          const isVertical = img.height > img.width * 1.15;
+          if (isVertical) {
+            // Vertical panorama (ground -> sky): fit cleanly in center 40 deg BINO band
+            const targetW = Math.max(Math.round(PANO_W * 0.24), Math.round((img.width / img.height) * PANO_H * 2.2));
+            const drawW = Math.min(PANO_W, targetW);
+            panoSrcCtx.drawImage(img, (PANO_W - drawW) / 2, 0, drawW, PANO_H);
+          } else {
+            // Horizontal panorama: cover full 360 equirectangular buffer
+            panoSrcCtx.drawImage(img, 0, 0, PANO_W, PANO_H);
+          }
+          degCovered.fill(1);
+          panoFramesStitched = 1;
+          panoPrevCtx.drawImage(panoSourceCanvas, 0, 0, panoPreviewStrip.width, panoPreviewStrip.height);
+          updatePanoProgressUI();
+          logUiEvent('pano360_upload_photo', 'pano-file-input', `${img.width}x${img.height}`);
+          convertPanoramaToDragonflyVision();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+
+    function resetPanorama() {
+      panoRecording = false;
+      panoFramesStitched = 0;
+      panoDemoYaw = 0;
+      rawSweepFrames = [];
+      lastRawSweepYaw = -999;
+      accumR.fill(0); accumG.fill(0); accumB.fill(0); accumW.fill(0);
+      degCovered.fill(0);
+      panoSrcCtx.fillStyle = '#0f172a';
+      panoSrcCtx.fillRect(0, 0, PANO_W, PANO_H);
+      panoPrevCtx.fillStyle = '#0f172a';
+      panoPrevCtx.fillRect(0, 0, panoPreviewStrip.width, panoPreviewStrip.height);
+      const recBtn = document.getElementById('btn-pano-rec');
+      recBtn.textContent = 'Запис 360° відео';
+      recBtn.className = 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white';
+      document.getElementById('pano-rec-badge').textContent = 'ПАУЗА';
+      document.getElementById('pano-rec-badge').className = 'px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] font-mono';
+      updatePanoProgressUI();
+      logUiEvent('pano360_reset', 'btn-pano-reset');
+    }
+
+    // 1) Offline Cross-Correlation Alignment + Exposure Gain Compensation + Two-Band Blending
+    function registerOverlapAndGain(fd, vw, vh, approxCenterPx, halfSpanPx, pitchShiftNorm) {
+      let bestShiftX = 0, bestShiftY = 0;
+      let bestSad = 1e12;
+      let overlapCount = 0;
+      let sumPano = 0, sumFrame = 0;
+
+      // 2D horizontal [-8..+8] + vertical [-4..+4] px SAD alignment to prevent hand-shake blur
+      for (let syOff = -4; syOff <= 4; syOff += 2) {
+        for (let sxOff = -8; sxOff <= 8; sxOff += 2) {
+          let sad = 0, cnt = 0;
+          for (let dx = -halfSpanPx + 8; dx <= halfSpanPx - 8; dx += 8) {
+            const px = ((approxCenterPx + sxOff + dx) % PANO_W + PANO_W) % PANO_W;
+            const u = (dx / halfSpanPx) * 0.5 + 0.5;
+            const sx = Math.min(vw - 1, Math.max(0, Math.floor(u * (vw - 1))));
+            for (let py = 32; py < PANO_H - 32; py += 12) {
+              const pIdx = py * PANO_W + px;
+              if (accumW[pIdx] <= 0.05) continue;
+              const v = Math.min(1, Math.max(0, ((py + syOff) / (PANO_H - 1)) - pitchShiftNorm * 0.35));
+              const sy = Math.min(vh - 1, Math.max(0, Math.floor(v * (vh - 1))));
+              const fIdx = (sy * vw + sx) * 4;
+              const invW = 1.0 / accumW[pIdx];
+              const pr = accumR[pIdx] * invW, pg = accumG[pIdx] * invW, pb = accumB[pIdx] * invW;
+              sad += Math.abs(pr - fd[fIdx]) + Math.abs(pg - fd[fIdx + 1]) + Math.abs(pb - fd[fIdx + 2]);
+              cnt++;
+              if (sxOff === 0 && syOff === 0) {
+                sumPano += (pr + pg + pb);
+                sumFrame += (fd[fIdx] + fd[fIdx + 1] + fd[fIdx + 2]);
+                overlapCount++;
+              }
+            }
+          }
+          if (cnt > 8 && (sad / cnt) < bestSad) {
+            bestSad = sad / cnt;
+            bestShiftX = sxOff;
+            bestShiftY = syOff;
+          }
+        }
+      }
+      const gain = (overlapCount > 8 && sumFrame > 100)
+        ? Math.max(0.75, Math.min(1.35, sumPano / sumFrame))
+        : 1.0;
+      return { shift: bestShiftX, shiftY: bestShiftY, gain };
+    }
+
+    // 2) Offline Local-Window Spatial Attention Transformer (3x3 patch Q*K^T/sqrt(d) harmonizer)
+    function localPatchAttentionRefine(data, w, h) {
+      const pw = 12, ph = 12;
+      const cols = Math.floor(w / pw), rows = Math.floor(h / ph);
+      const qk = new Float32Array(cols * rows * 4); // [R_mean, G_mean, B_mean, EdgeEnergy]
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          let sr = 0, sg = 0, sb = 0, grad = 0;
+          const x0 = c * pw, y0 = r * ph;
+          for (let dy = 0; dy < ph; dy++) {
+            for (let dx = 0; dx < pw; dx++) {
+              const i = ((y0 + dy) * w + (x0 + dx)) * 4;
+              sr += data[i]; sg += data[i + 1]; sb += data[i + 2];
+              if (dx > 0) grad += Math.abs(data[i] - data[i - 4]);
+            }
+          }
+          const n = pw * ph;
+          const b = (r * cols + c) * 4;
+          qk[b] = sr / n; qk[b + 1] = sg / n; qk[b + 2] = sb / n; qk[b + 3] = grad / n;
+        }
+      }
+
+      const scale = 1.0 / (255.0 * 2.0);
+      for (let r = 1; r < rows - 1; r++) {
+        for (let c = 0; c < cols; c++) {
+          const qb = (r * cols + c) * 4;
+          const qr = qk[qb], qg = qk[qb + 1], qbl = qk[qb + 2], qe = qk[qb + 3];
+          // High-detail patches self-attend strongly; smooth patches harmonize across seams
+          const temp = qe > 12 ? 0.12 : 0.32;
+          let wSum = 0, ar = 0, ag = 0, ab = 0;
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              const nc = (c + dc + cols) % cols;
+              const kb = ((r + dr) * cols + nc) * 4;
+              const dist = (Math.abs(qr - qk[kb]) + Math.abs(qg - qk[kb + 1]) + Math.abs(qbl - qk[kb + 2])) * scale;
+              const attn = Math.exp(-dist / temp);
+              wSum += attn;
+              ar += qk[kb] * attn; ag += qk[kb + 1] * attn; ab += qk[kb + 2] * attn;
+            }
+          }
+          const deltaR = (ar / wSum - qr) * 0.22;
+          const deltaG = (ag / wSum - qg) * 0.22;
+          const deltaB = (ab / wSum - qbl) * 0.22;
+          const x0 = c * pw, y0 = r * ph;
+          for (let dy = 0; dy < ph; dy++) {
+            for (let dx = 0; dx < pw; dx++) {
+              const i = ((y0 + dy) * w + (x0 + dx)) * 4;
+              data[i] = Math.max(0, Math.min(255, data[i] + deltaR));
+              data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + deltaG));
+              data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + deltaB));
+            }
+          }
+        }
+      }
+    }
+
+    function integrateVideoFrameToPano(frameImgData, vw, vh, centerYawDeg) {
+      const fd = frameImgData.data;
+      const halfSpanPx = Math.round((32 / 360) * PANO_W);
+      const approxCenterPx = Math.round((((centerYawDeg % 360) + 360) % 360) / 360 * PANO_W);
+      const pitchShiftNorm = (gyroState.pitch || 0) / 90;
+
+      const { shift, shiftY, gain } = registerOverlapAndGain(fd, vw, vh, approxCenterPx, halfSpanPx, pitchShiftNorm);
+      const centerPx = ((approxCenterPx + shift) % PANO_W + PANO_W) % PANO_W;
+
+      const srcOut = panoSrcCtx.getImageData(0, 0, PANO_W, PANO_H);
+      const sd = srcOut.data;
+
+      for (let dx = -halfSpanPx; dx <= halfSpanPx; dx++) {
+        const px = ((centerPx + dx) % PANO_W + PANO_W) % PANO_W;
+        const u = (dx / halfSpanPx) * 0.5 + 0.5;
+        const sx = Math.min(vw - 1, Math.max(0, Math.floor(u * (vw - 1))));
+        const normDist = Math.abs(dx) / halfSpanPx;
+        // Two-band style weight: steeper center weight preserves sharp high-frequency details
+        const w = Math.pow(Math.cos(normDist * Math.PI * 0.5), 2.5) + 0.015;
+
+        const degIdx = Math.floor((px / PANO_W) * 360) % 360;
+        degCovered[degIdx] = 1;
+
+        const pitchDeg = gyroState.pitch || 0;
+        const vFovDeg = 66;
+        const shiftYDeg = ((shiftY || 0) / Math.max(1, PANO_H - 1)) * 180;
+        for (let py = 0; py < PANO_H; py++) {
+          const elevDeg = 90 - (py / (PANO_H - 1)) * 180;
+          const v = 0.5 - ((elevDeg - pitchDeg + shiftYDeg) / vFovDeg);
+          if (v < 0 || v > 1) continue;
+          const vFeather = Math.sin(Math.PI * Math.min(1, Math.max(0, v)));
+          const wVert = w * (0.2 + 0.8 * vFeather);
+          const sy = Math.min(vh - 1, Math.max(0, Math.floor(v * (vh - 1))));
+          const fIdx = (sy * vw + sx) * 4;
+          const pIdx = py * PANO_W + px;
+
+          accumR[pIdx] += Math.min(255, fd[fIdx] * gain) * wVert;
+          accumG[pIdx] += Math.min(255, fd[fIdx + 1] * gain) * wVert;
+          accumB[pIdx] += Math.min(255, fd[fIdx + 2] * gain) * wVert;
+          accumW[pIdx] += wVert;
+
+          const invW = 1.0 / accumW[pIdx];
+          const oIdx = pIdx * 4;
+          sd[oIdx] = accumR[pIdx] * invW;
+          sd[oIdx + 1] = accumG[pIdx] * invW;
+          sd[oIdx + 2] = accumB[pIdx] * invW;
+          sd[oIdx + 3] = 255;
+        }
+      }
+
+      panoSrcCtx.putImageData(srcOut, 0, 0);
+      panoFramesStitched++;
+      if (panoFramesStitched % 3 === 0) {
+        panoPrevCtx.drawImage(panoSourceCanvas, 0, 0, panoPreviewStrip.width, panoPreviewStrip.height);
+        updatePanoProgressUI();
+      }
+    }
+
+    function fillPanoGaps() {
+      const imgData = panoSrcCtx.getImageData(0, 0, PANO_W, PANO_H);
+      const sd = imgData.data;
+      // Interpolate any uncovered vertical columns from nearest valid neighbor
+      let lastValidX = -1;
+      for (let x = 0; x < PANO_W; x++) {
+        const degIdx = Math.floor((x / PANO_W) * 360);
+        const hasData = degCovered[degIdx] === 1;
+        if (hasData) {
+          if (lastValidX >= 0 && x - lastValidX > 1 && x - lastValidX < 180) {
+            const gap = x - lastValidX;
+            for (let gx = lastValidX + 1; gx < x; gx++) {
+              const t = (gx - lastValidX) / gap;
+              for (let y = 0; y < PANO_H; y++) {
+                const li = (y * PANO_W + lastValidX) * 4;
+                const ri = (y * PANO_W + x) * 4;
+                const gi = (y * PANO_W + gx) * 4;
+                sd[gi] = sd[li] * (1 - t) + sd[ri] * t;
+                sd[gi + 1] = sd[li + 1] * (1 - t) + sd[ri + 1] * t;
+                sd[gi + 2] = sd[li + 2] * (1 - t) + sd[ri + 2] * t;
+                sd[gi + 3] = 255;
+              }
+            }
+          }
+          lastValidX = x;
+        }
+      }
+      for (let x = 0; x < PANO_W; x++) {
+        let firstY = -1, lastY = -1;
+        for (let y = 0; y < PANO_H; y++) {
+          const i = (y * PANO_W + x) * 4;
+          if (sd[i] + sd[i + 1] + sd[i + 2] > 18) {
+            if (firstY < 0) firstY = y;
+            lastY = y;
+          }
+        }
+        if (firstY > 0) {
+          const fi = (firstY * PANO_W + x) * 4;
+          for (let y = 0; y < firstY; y++) {
+            const i = (y * PANO_W + x) * 4;
+            sd[i] = sd[fi]; sd[i + 1] = sd[fi + 1]; sd[i + 2] = sd[fi + 2]; sd[i + 3] = 255;
+          }
+        }
+        if (lastY >= 0 && lastY < PANO_H - 1) {
+          const li = (lastY * PANO_W + x) * 4;
+          for (let y = lastY + 1; y < PANO_H; y++) {
+            const i = (y * PANO_W + x) * 4;
+            sd[i] = sd[li]; sd[i + 1] = sd[li + 1]; sd[i + 2] = sd[li + 2]; sd[i + 3] = 255;
+          }
+        }
+      }
+      panoSrcCtx.putImageData(imgData, 0, 0);
+    }
+
+    function convertPanoramaToDragonflyVision() {
+      fillPanoGaps();
+      const src = panoSrcCtx.getImageData(0, 0, PANO_W, PANO_H);
+      localPatchAttentionRefine(src.data, PANO_W, PANO_H);
+      const d = src.data;
+      const out = new Uint8ClampedArray(d.length);
+      const blindStart = Math.floor(PANO_W * 0.045); // ~16 deg from ±180 edges (rear blind zone ~32 deg)
+
+      // Hexagonal ommatidia sampling with anisotropic acceptance angle + Reinhard highlight compression + GBU UV false-color
+      for (let y = 0; y < PANO_H; y++) {
+        const elevNorm = 1 - (y / (PANO_H - 1)) * 2; // +1 top, 0 horizon, -1 bottom
+        const isDorsal = elevNorm > 0;
+        const isFovea = elevNorm >= 0.25;
+        const hexH = isFovea ? 4 : (isDorsal ? 6 : 9);
+        const hexW = isFovea ? 4 : (isDorsal ? 6 : 10);
+        const rowIdx = Math.floor(y / hexH);
+        const cy = Math.min(PANO_H - 1, Math.floor((rowIdx + 0.5) * hexH));
+        const xOffset = (rowIdx % 2) * Math.floor(hexW * 0.5);
+
+        for (let x = 0; x < PANO_W; x++) {
+          const idx = (y * PANO_W + x) * 4;
+          const colIdx = Math.floor((x + xOffset) / hexW);
+          const cx = Math.min(PANO_W - 1, Math.max(0, Math.floor((colIdx + 0.5) * hexW - xOffset)));
+          const sIdx = (cy * PANO_W + cx) * 4;
+
+          // Highlight roll-off for bright snow / sky (Reinhard-style compression)
+          const comp = v => {
+            const n = v / 255;
+            return (n / (1 + n * 0.45)) * 1.38 * 255;
+          };
+          const r = comp(d[sIdx]), g = comp(d[sIdx + 1]), b = comp(d[sIdx + 2]);
+
+          const isBlind = (x < blindStart || x >= PANO_W - blindStart);
+          let nr = r, ng = g, nb = b;
+
+          if (isDorsal) {
+            // Dorsal (<520 nm): Blue 420nm + UV <380nm proxy with yellow-orange screening pigment contrast
+            const uvProxy = Math.max(0, b * 1.15 - r * 0.25);
+            const skyLum = uvProxy * 0.72 + g * 0.28;
+            // Smooth sigmoid contrast (avoids indoor black posterization while keeping snow/sky target contrast)
+            const preyBoost = 0.55 + 0.65 / (1 + Math.exp(-(skyLum - 92) / 24));
+            nr = Math.min(255, b * 0.42 * preyBoost);
+            ng = Math.min(255, (b * 0.36 + g * 0.48) * preyBoost);
+            nb = Math.min(255, skyLum * 1.32 * preyBoost);
+          } else {
+            // Ventral (GBU false-color / 518-550 nm): R<-Green, G<-Blue, B<-short-wave UV proxy
+            nr = Math.min(255, g * 0.92 + r * 0.18);
+            ng = Math.min(255, g * 0.58 + b * 0.52);
+            nb = Math.min(255, b * 1.05);
+          }
+
+          // Subtle hexagonal ommatidium border vignette for realistic compound-eye mosaic
+          const dxHex = (x + xOffset) - (colIdx + 0.5) * hexW;
+          const dyHex = y - (rowIdx + 0.5) * hexH;
+          const edgeDist = Math.hypot(dxHex / (hexW * 0.5), dyHex / (hexH * 0.5));
+          if (edgeDist > 0.88 && !isFovea) {
+            nr *= 0.84; ng *= 0.84; nb *= 0.84;
+          }
+
+          if (isBlind) {
+            const stripe = ((x + y) % 12) < 4 ? 0.55 : 0.22;
+            nr = nr * stripe; ng = ng * stripe; nb = nb * stripe;
+          }
+
+          out[idx] = nr; out[idx + 1] = ng; out[idx + 2] = nb; out[idx + 3] = 255;
+        }
+      }
+
+      panoDfCtx.putImageData(new ImageData(out, PANO_W, PANO_H), 0, 0);
+
+      // Draw biological FOV annotations onto converted panorama
+      panoDfCtx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+      panoDfCtx.setLineDash([6, 4]);
+      panoDfCtx.beginPath();
+      panoDfCtx.moveTo(0, PANO_H * 0.5);
+      panoDfCtx.lineTo(PANO_W, PANO_H * 0.5);
+      panoDfCtx.stroke();
+      panoDfCtx.setLineDash([]);
+
+      // Binocular 40 deg forward zone in center
+      const binoHalf = Math.round((20 / 360) * PANO_W);
+      const cx = PANO_W / 2;
+      panoDfCtx.strokeStyle = 'rgba(167, 139, 250, 0.85)';
+      panoDfCtx.lineWidth = 2;
+      panoDfCtx.strokeRect(cx - binoHalf, 6, binoHalf * 2, PANO_H - 12);
+      panoDfCtx.fillStyle = '#ddd6fe';
+      panoDfCtx.font = 'bold 11px monospace';
+      panoDfCtx.fillText('BINO 40° (ВПЕРЕД)', cx - 54, 20);
+
+      // Rear blind zone labels
+      panoDfCtx.fillStyle = 'rgba(248, 113, 113, 0.9)';
+      panoDfCtx.fillText('СЛІПА', 4, PANO_H / 2 - 6);
+      panoDfCtx.fillText('СЛІПА', PANO_W - 40, PANO_H / 2 - 6);
+
+      document.getElementById('pano-result-view').classList.remove('hidden');
+      renderPanoOutput();
+      logUiEvent('pano360_convert', 'btn-pano-convert', `frames=${panoFramesStitched}`);
+    }
+
+    function renderPanoOutput() {
+      const w = panoOutCanvas.clientWidth || 720;
+      const h = panoOutCanvas.clientHeight || 360;
+      if (panoOutCanvas.width !== w || panoOutCanvas.height !== h) {
+        panoOutCanvas.width = w; panoOutCanvas.height = h;
+      }
+      panoOutCtx.imageSmoothingEnabled = false;
+      panoOutCtx.fillStyle = '#020617';
+      panoOutCtx.fillRect(0, 0, w, h);
+
+      if (panoViewMode === 'flat') {
+        const scale = Math.min(w / PANO_W, h / PANO_H);
+        const dw = PANO_W * scale, dh = PANO_H * scale;
+        panoOutCtx.drawImage(panoDragonflyCanvas, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      } else {
+        // Interactive 360 panning viewport (90 deg window across equirectangular 360)
+        const srcWinW = PANO_W * 0.28;
+        const xStart = ((panoPanOffset % PANO_W) + PANO_W) % PANO_W;
+        if (xStart + srcWinW <= PANO_W) {
+          panoOutCtx.drawImage(panoDragonflyCanvas, xStart, 0, srcWinW, PANO_H, 0, 0, w, h);
+        } else {
+          const part1 = PANO_W - xStart;
+          const part2 = srcWinW - part1;
+          const w1 = (part1 / srcWinW) * w;
+          panoOutCtx.drawImage(panoDragonflyCanvas, xStart, 0, part1, PANO_H, 0, 0, w1, h);
+          panoOutCtx.drawImage(panoDragonflyCanvas, 0, 0, part2, PANO_H, w1, 0, w - w1, h);
+        }
+      }
+    }
+
+    document.getElementById('btn-pano-mode').addEventListener('click', () => {
+      panoModeActive = !panoModeActive;
+      document.getElementById('pano-capture-bar').classList.toggle('hidden', !panoModeActive);
+      document.getElementById('live-fov-legend').classList.toggle('hidden', panoModeActive);
+      if (panoModeActive) updatePanoProgressUI();
+      logUiEvent('pano360_toggle', 'btn-pano-mode', panoModeActive ? 'open' : 'close');
+    });
+
+    document.getElementById('btn-pano-rec').addEventListener('click', async e => {
+      panoRecording = !panoRecording;
+      const useFastShutter = document.getElementById('chk-fast-shutter')?.checked;
+      if (panoRecording && useFastShutter && camStream) {
+        const track = camStream.getVideoTracks()[0];
+        if (track && typeof track.applyConstraints === 'function') {
+          try {
+            await track.applyConstraints({
+              frameRate: { ideal: 60 },
+              advanced: [{ exposureMode: 'manual', exposureTime: 100, focusMode: 'continuous' }]
+            });
+          } catch (_) {}
+        }
+      }
+      e.target.textContent = panoRecording ? 'Стоп запис' : 'Запис 360° відео';
+      e.target.className = panoRecording
+        ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-400 text-slate-950'
+        : 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white';
+      const badge = document.getElementById('pano-rec-badge');
+      badge.textContent = panoRecording ? 'REC 360°' : 'ПАУЗА';
+      badge.className = panoRecording
+        ? 'px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-300 text-[9px] font-mono animate-pulse'
+        : 'px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] font-mono';
+      if (!panoRecording) {
+        panoPrevCtx.drawImage(panoSourceCanvas, 0, 0, panoPreviewStrip.width, panoPreviewStrip.height);
+        updatePanoProgressUI();
+      }
+      logUiEvent('pano360_record_toggle', 'btn-pano-rec', panoRecording ? 'start' : 'stop');
+    });
+    document.getElementById('btn-pano-reset').addEventListener('click', resetPanorama);
+    document.getElementById('btn-pano-convert').addEventListener('click', () => {
+      panoRecording = false;
+      if (rawSweepFrames.length > 0) {
+        const count = rawSweepFrames.length;
+        for (const kf of rawSweepFrames) {
+          const savedPitch = gyroState.pitch;
+          gyroState.pitch = kf.pitch;
+          integrateVideoFrameToPano(kf.img, kf.vw, kf.vh, kf.yaw);
+          gyroState.pitch = savedPitch;
+        }
+        rawSweepFrames = [];
+        logUiEvent('pano360_deferred_assemble', 'btn-pano-convert', `keyframes=${count}`);
+        if (window.AndroidBridge && typeof window.AndroidBridge.logDebugTrace === 'function') {
+          window.AndroidBridge.logDebugTrace('FastShutterPano', 'deferred_assemble', `keyframes=${count}`);
+        }
+      }
+      convertPanoramaToDragonflyVision();
+    });
+    document.getElementById('btn-pano-close-res').addEventListener('click', () => {
+      document.getElementById('pano-result-view').classList.add('hidden');
+      logUiEvent('pano360_close_result', 'btn-pano-close-res');
+    });
+    document.getElementById('btn-pano-mode-flat').addEventListener('click', () => {
+      panoViewMode = 'flat';
+      document.getElementById('btn-pano-mode-flat').className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950';
+      document.getElementById('btn-pano-mode-pan').className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200';
+      renderPanoOutput();
+      logUiEvent('pano360_view_mode', 'flat');
+    });
+    document.getElementById('btn-pano-mode-pan').addEventListener('click', () => {
+      panoViewMode = 'pan';
+      document.getElementById('btn-pano-mode-pan').className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950';
+      document.getElementById('btn-pano-mode-flat').className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200';
+      renderPanoOutput();
+      logUiEvent('pano360_view_mode', 'pan');
+    });
+
+    let panoDragging = false, panoPrevX = 0;
+    panoOutCanvas.addEventListener('pointerdown', e => { panoDragging = true; panoPrevX = e.clientX; });
+    window.addEventListener('pointerup', () => { panoDragging = false; });
+    window.addEventListener('pointermove', e => {
+      if (!panoDragging || panoViewMode !== 'pan') return;
+      const dx = e.clientX - panoPrevX;
+      panoPrevX = e.clientX;
+      panoPanOffset -= dx * 0.85;
+      renderPanoOutput();
+    });
+
+    document.getElementById('btn-pano-export').addEventListener('click', () => {
+      logUiEvent('pano360_export_png', 'btn-pano-export');
+      const dataUrl = panoDragonflyCanvas.toDataURL('image/png');
+      const fname = `meganevra_dragonfly_360_${Date.now()}.png`;
+      if (window.AndroidBridge && typeof window.AndroidBridge.savePngBase64 === 'function') {
+        window.AndroidBridge.savePngBase64(fname, dataUrl);
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+
+    function drawSyntheticWorld(w, h, t) {
+      offCtx.save();
+      offCtx.translate(w / 2, h / 2);
+      offCtx.rotate(-gyroState.roll * Math.PI / 180);
+      const horizonShift = (gyroState.pitch / 45) * (h * 0.4);
+
+      const sky = offCtx.createLinearGradient(0, -h, 0, horizonShift);
+      sky.addColorStop(0, '#1d4ed8');
+      sky.addColorStop(1, '#7dd3fc');
+      offCtx.fillStyle = sky;
+      offCtx.fillRect(-w, -h, w * 2, h + horizonShift);
+
+      const gnd = offCtx.createLinearGradient(0, horizonShift, 0, h);
+      gnd.addColorStop(0, '#15803d');
+      gnd.addColorStop(1, '#14532d');
+      offCtx.fillStyle = gnd;
+      offCtx.fillRect(-w, horizonShift, w * 2, h);
+
+      for (let i = 0; i < 4; i++) {
+        const px = Math.sin(t * (1.2 + i * 0.35) + i) * (w * 0.36);
+        const py = horizonShift - 45 - i * 18 + Math.cos(t * 2.1 + i) * 14;
+        offCtx.fillStyle = '#0f172a';
+        offCtx.beginPath();
+        offCtx.ellipse(px, py, 6, 3, 0.2, 0, Math.PI * 2);
+        offCtx.fill();
+      }
+      offCtx.restore();
+    }
+
+    function renderDragonflyVision(t) {
+      const vw = 240, vh = 150;
+      if (offCanvas.width !== vw) { offCanvas.width = vw; offCanvas.height = vh; }
+      if (visionCanvas.width !== visionCanvas.clientWidth || visionCanvas.height !== visionCanvas.clientHeight) {
+        visionCanvas.width = visionCanvas.clientWidth || 800;
+        visionCanvas.height = visionCanvas.clientHeight || 500;
+      }
+
+      if (camStream && camVideo.readyState >= 2) {
+        offCtx.drawImage(camVideo, 0, 0, vw, vh);
+      } else {
+        drawSyntheticWorld(vw, vh, t);
+      }
+
+      const img = offCtx.getImageData(0, 0, vw, vh);
+
+      // Continuous seamless video-sweep stitching (or Fast-Shutter raw keyframe capture for deferred processing)
+      const useFastShutter = document.getElementById('chk-fast-shutter')?.checked;
+      if (panoModeActive && panoRecording) {
+        let sweepYaw = gyroState.yaw;
+        if (!gyroState.hasRealSensor) {
+          panoDemoYaw = (panoDemoYaw + 2.8) % 360;
+          sweepYaw = panoDemoYaw;
+        }
+        if (useFastShutter) {
+          const yawDelta = Math.abs(((sweepYaw - lastRawSweepYaw + 540) % 360) - 180);
+          if ((lastRawSweepYaw < -500 || yawDelta >= 2.5) && rawSweepFrames.length < 240) {
+            lastRawSweepYaw = sweepYaw;
+            if (!window.__rawCapCanvas) {
+              window.__rawCapCanvas = document.createElement('canvas');
+              window.__rawCapCanvas.width = 640;
+              window.__rawCapCanvas.height = 400;
+              window.__rawCapCtx = window.__rawCapCanvas.getContext('2d', { willReadFrequently: true });
+            }
+            const rw = 640, rh = 400;
+            if (camStream && camVideo.readyState >= 2) {
+              window.__rawCapCtx.drawImage(camVideo, 0, 0, rw, rh);
+            } else {
+              window.__rawCapCtx.drawImage(offCanvas, 0, 0, rw, rh);
+            }
+            const rawImg = window.__rawCapCtx.getImageData(0, 0, rw, rh);
+            rawSweepFrames.push({ img: rawImg, vw: rw, vh: rh, yaw: sweepYaw, pitch: gyroState.pitch });
+            panoFramesStitched = rawSweepFrames.length;
+            const centerDeg = Math.round(((sweepYaw % 360) + 360) % 360);
+            for (let dOff = -32; dOff <= 32; dOff++) {
+              degCovered[(centerDeg + dOff + 360) % 360] = 1;
+            }
+            const stripW = Math.round((64 / 360) * panoPreviewStrip.width);
+            const stripX = Math.round((centerDeg / 360) * panoPreviewStrip.width - stripW / 2);
+            panoPrevCtx.drawImage(window.__rawCapCanvas, stripX, 0, stripW, panoPreviewStrip.height);
+            updatePanoProgressUI();
+          }
+          // Fast-shutter mode: skip heavy live insect-vision shaders during sweep so camera captures at peak FPS
+          vCtx.drawImage(offCanvas, 0, 0, visionCanvas.width, visionCanvas.height);
+          vCtx.fillStyle = 'rgba(245, 158, 11, 0.92)';
+          vCtx.font = 'bold 11px monospace';
+          vCtx.fillText(`FAST SHUTTER RAW • ${rawSweepFrames.length} кадрів`, 12, visionCanvas.height - 14);
+          prevFrameData = null;
+          return;
+        } else {
+          integrateVideoFrameToPano(img, vw, vh, sweepYaw);
+        }
+      }
+      const d = img.data;
+      const useUV = document.getElementById('chk-uv').checked;
+      const useMosaic = document.getElementById('chk-mosaic').checked;
+      const useMotion = document.getElementById('chk-motion').checked;
+      const useOcelli = document.getElementById('chk-ocelli').checked;
+      const useReticle = document.getElementById('chk-fov-reticle').checked;
+
+      const rollRad = useOcelli ? (-gyroState.roll * Math.PI / 180) : 0;
+      const horizonY = useOcelli ? (vh * 0.5 + (gyroState.pitch / 45) * (vh * 0.35)) : (vh * 0.5);
+
+      const outData = new Uint8ClampedArray(d.length);
+      const gridCols = 12, gridRows = 8;
+      const cellHits = new Int32Array(gridCols * gridRows);
+
+      for (let y = 0; y < vh; y++) {
+        for (let x = 0; x < vw; x++) {
+          const idx = (y * vw + x) * 4;
+          const r = d[idx], g = d[idx + 1], b = d[idx + 2];
+
+          const rx = x - vw / 2;
+          const ry = y - horizonY;
+          const rotY = rx * Math.sin(rollRad) + ry * Math.cos(rollRad);
+          const isDorsal = rotY < 0;
+
+          let nr = r, ng = g, nb = b;
+          if (isDorsal && useUV) {
+            const skyLum = (b * 0.78 + g * 0.22);
+            const preyContrast = skyLum < 95 ? 0.18 : 1.25;
+            nr = Math.min(255, b * 0.55 * preyContrast);
+            ng = Math.min(255, (b * 0.38 + g * 0.48) * preyContrast);
+            nb = Math.min(255, skyLum * 1.42 * preyContrast);
+          } else {
+            nr = Math.min(255, r * 1.08);
+            ng = Math.min(255, g * 1.22);
+            nb = Math.min(255, b * 0.84);
+          }
+
+          if (useMotion && prevFrameData) {
+            const diff = Math.abs(r - prevFrameData[idx]) + Math.abs(g - prevFrameData[idx + 1]) + Math.abs(b - prevFrameData[idx + 2]);
+            if (diff > 65) {
+              nr = 255; ng = 220; nb = 60;
+              const gx = Math.min(gridCols - 1, Math.floor((x / vw) * gridCols));
+              const gy = Math.min(gridRows - 1, Math.floor((y / vh) * gridRows));
+              cellHits[gy * gridCols + gx]++;
+            }
+          }
+
+          outData[idx] = nr; outData[idx + 1] = ng; outData[idx + 2] = nb; outData[idx + 3] = 255;
+        }
+      }
+      prevFrameData = new Uint8ClampedArray(d);
+
+      offCtx.putImageData(new ImageData(outData, vw, vh), 0, 0);
+      vCtx.imageSmoothingEnabled = !useMosaic;
+      vCtx.drawImage(offCanvas, 0, 0, visionCanvas.width, visionCanvas.height);
+
+      if (useMosaic) {
+        vCtx.strokeStyle = 'rgba(15, 23, 42, 0.20)';
+        vCtx.lineWidth = 1;
+        const step = 18;
+        vCtx.beginPath();
+        for (let x = 0; x < visionCanvas.width; x += step) {
+          vCtx.moveTo(x, 0); vCtx.lineTo(x, visionCanvas.height);
+        }
+        for (let y = 0; y < visionCanvas.height; y += step) {
+          vCtx.moveTo(0, y); vCtx.lineTo(visionCanvas.width, y);
+        }
+        vCtx.stroke();
+      }
+
+      // Real Dragonfly FOV Optical Reticle (Binocular 40 deg + Dorsal Fovea arc)
+      if (useReticle) {
+        const cw = visionCanvas.width, ch = visionCanvas.height;
+        const binoHalfW = cw * 0.22;
+        vCtx.save();
+        vCtx.strokeStyle = 'rgba(167, 139, 250, 0.72)';
+        vCtx.lineWidth = 1.5;
+        vCtx.setLineDash([5, 5]);
+        vCtx.beginPath();
+        vCtx.moveTo(cw / 2 - binoHalfW, ch * 0.14);
+        vCtx.lineTo(cw / 2 - binoHalfW, ch * 0.86);
+        vCtx.moveTo(cw / 2 + binoHalfW, ch * 0.14);
+        vCtx.lineTo(cw / 2 + binoHalfW, ch * 0.86);
+        vCtx.stroke();
+        vCtx.setLineDash([]);
+        vCtx.fillStyle = 'rgba(221, 214, 254, 0.85)';
+        vCtx.font = 'bold 10px monospace';
+        vCtx.fillText('BINO ~40°', cw / 2 - 28, ch * 0.13);
+        vCtx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+        vCtx.fillText('DORSAL FOVEA Δφ 0.24° (<520nm)', 12, ch * 0.18);
+        vCtx.restore();
+      }
+
+      // Periodic Silicon/Thermal + Offline status refresh (local-ai-mobile + jegly/Box)
+      if (!window.__lastSiliconPoll || performance.now() - window.__lastSiliconPoll > 2000) {
+        window.__lastSiliconPoll = performance.now();
+        if (window.AndroidBridge && typeof window.AndroidBridge.getSiliconTelemetryJson === 'function') {
+          try {
+            const sil = JSON.parse(window.AndroidBridge.getSiliconTelemetryJson());
+            const sBadge = document.getElementById('hud-silicon-badge');
+            const oBadge = document.getElementById('hud-offline-badge');
+            if (sBadge) {
+              sBadge.textContent = sil.should_throttle ? `THROTTLE (${sil.thermal_status})` : `SoC: ${sil.thermal_status || 'OK'}`;
+              sBadge.className = sil.should_throttle
+                ? 'px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 text-[9px] font-bold'
+                : 'px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 text-[9px]';
+            }
+            if (oBadge) {
+              oBadge.classList.toggle('hidden', !sil.hard_offline_mode);
+            }
+            window.__latestSilicon = sil;
+            if (!window.__siliconLoggedOnce && window.AndroidBridge && typeof window.AndroidBridge.logDebugTrace === 'function') {
+              window.__siliconLoggedOnce = true;
+              window.AndroidBridge.logDebugTrace('FOV_SiliconPoll', 'initial_poll', sil.distilled_summary || sil.thermal_status || 'OK');
+            }
+          } catch (_) {}
+        }
+      }
+
+      // Poll Native C IMU Stream (Gyro + Mag + Linear Accel + RotationVector)
+      let imu = window.__imuStream || { gx: 0, gy: 0, gz: 0, gyroMag: 0, magNorm: 0, accMag: 0, yaw: 0, pitch: 0, roll: 0, hasNative: false };
+      if (window.AndroidBridge && typeof window.AndroidBridge.getImuStreamJson === 'function') {
+        try {
+          const parsedImu = JSON.parse(window.AndroidBridge.getImuStreamJson());
+          if (parsedImu && (parsedImu.gyroCount > 0 || parsedImu.rotCount > 0 || parsedImu.magCount > 0)) {
+            imu = parsedImu;
+            imu.hasNative = true;
+            window.__imuStream = imu;
+            if (parsedImu.rotCount > 0) {
+              gyroState.hasRealSensor = true;
+              gyroState.pitch = Math.max(-45, Math.min(45, parsedImu.pitch));
+              gyroState.roll = Math.max(-45, Math.min(45, parsedImu.roll));
+              gyroState.yaw = parsedImu.yaw;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // STMD Target-Lock & LGMD Looming Collision Reticles — Native C Core (libdragonfly_core.so)
+      const useLgmd = document.getElementById('chk-lgmd') ? document.getElementById('chk-lgmd').checked : true;
+      const useLptcFfi = document.getElementById('chk-lptc-ffi') ? document.getElementById('chk-lptc-ffi').checked : true;
+      const useVoiceAssist = document.getElementById('chk-voice-assist') ? document.getElementById('chk-voice-assist').checked : false;
+      if (!window.__prevCellHits) window.__prevCellHits = new Uint16Array(gridCols * gridRows);
+
+      const imuBadge = document.getElementById('hud-imu-badge');
+      if (imuBadge) {
+        imuBadge.textContent = imu.hasNative
+          ? `G:${imu.gyroMag.toFixed(2)} A:${imu.accMag.toFixed(1)} M:${Math.round(imu.magNorm)}µT`
+          : `G:-- M:--`;
+      }
+
+      const stmdTargets = [];
+      const lgmdTargets = [];
+      let ffiHold = false;
+      if (useMotion) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.processMotionGridNative === 'function') {
+          try {
+            const csv = Array.prototype.join.call(cellHits, ',');
+            const parts = window.AndroidBridge.processMotionGridNative(csv, useLptcFfi, useLgmd).split(',');
+            ffiHold = parts[0] === '1';
+            const stmdCount = parseInt(parts[1] || '0', 10);
+            const lgmdCount = parseInt(parts[2] || '0', 10);
+            for (let k = 0; k < stmdCount; k++) {
+              const idx = parseInt(parts[3 + k * 2], 10);
+              const score = parseInt(parts[4 + k * 2], 10);
+              if (idx >= 0) stmdTargets.push({ idx, score });
+            }
+            for (let k = 0; k < lgmdCount; k++) {
+              const idx = parseInt(parts[11 + k * 2], 10);
+              const score = parseInt(parts[12 + k * 2], 10);
+              if (idx >= 0) lgmdTargets.push({ idx, score });
+            }
+          } catch (_) {}
+        } else {
+          for (let i = 0; i < cellHits.length; i++) {
+            if (cellHits[i] >= 4) stmdTargets.push({ idx: i, score: cellHits[i] });
+          }
+          stmdTargets.sort((a, b) => b.score - a.score);
+          if (useLgmd) {
+            for (let i = 0; i < cellHits.length; i++) {
+              const growth = cellHits[i] - window.__prevCellHits[i];
+              if (cellHits[i] >= 8 && growth >= 5) lgmdTargets.push({ idx: i, score: growth });
+            }
+            lgmdTargets.sort((a, b) => b.score - a.score);
+          }
+        }
+
+        const ffiBadge = document.getElementById('hud-ffi-badge');
+        if (ffiBadge) {
+          ffiBadge.textContent = !useLptcFfi ? 'FFI:OFF' : (ffiHold ? 'FFI:HOLD' : 'FFI:OK');
+          ffiBadge.style.color = !useLptcFfi ? '#94a3b8' : (ffiHold ? '#fbbf24' : '#34d399');
+          ffiBadge.style.background = !useLptcFfi ? 'rgba(51,65,85,0.5)' : (ffiHold ? 'rgba(245,158,11,0.22)' : 'rgba(16,185,129,0.16)');
+        }
+
+        const topTargets = stmdTargets.slice(0, 4);
+        const cw = visionCanvas.width / gridCols;
+        const ch = visionCanvas.height / gridRows;
+        vCtx.strokeStyle = '#fbbf24';
+        vCtx.fillStyle = '#fbbf24';
+        vCtx.lineWidth = 2;
+        vCtx.font = 'bold 10px monospace';
+        topTargets.forEach((tg, k) => {
+          const gx = tg.idx % gridCols;
+          const gy = Math.floor(tg.idx / gridCols);
+          const bx = gx * cw + 2, by = gy * ch + 2;
+          vCtx.strokeRect(bx, by, cw - 4, ch - 4);
+          vCtx.fillText(`STMD#${k + 1}`, bx + 2, Math.max(12, by - 3));
+        });
+        document.getElementById('hud-stmd-count').textContent = String(topTargets.length);
+
+        if (useLgmd) {
+          const topLgmd = lgmdTargets.slice(0, 2);
+          vCtx.strokeStyle = '#f43f5e';
+          vCtx.fillStyle = '#f43f5e';
+          vCtx.lineWidth = 2.5;
+          vCtx.font = 'bold 10px monospace';
+          topLgmd.forEach((lg) => {
+            const gx = lg.idx % gridCols;
+            const gy = Math.floor(lg.idx / gridCols);
+            const bx = gx * cw, by = gy * ch;
+            vCtx.strokeRect(bx, by, cw, ch);
+            vCtx.fillText('LGMD LOOM', bx + 2, Math.min(visionCanvas.height - 4, by + ch + 11));
+          });
+          document.getElementById('hud-lgmd-count').textContent = String(topLgmd.length);
+          const autoBwOn = document.getElementById('chk-auto-bw') && document.getElementById('chk-auto-bw').checked;
+          if (autoBwOn && (topLgmd.length > 0 || topTargets.length > 0)) {
+            if (!window.__lastAutoBwMs || performance.now() - window.__lastAutoBwMs > 3500) {
+              window.__lastAutoBwMs = performance.now();
+              const reason = topLgmd.length > 0 ? 'LGMD' : 'STMD';
+              captureBwPhoto(reason, topTargets.length, topLgmd.length);
+            }
+          }
+          if (topLgmd.length > 0 && (!window.__lastLgmdLog || performance.now() - window.__lastLgmdLog > 3000)) {
+            window.__lastLgmdLog = performance.now();
+            logUiEvent('lgmd_looming_alert', 'vision-canvas', `count=${topLgmd.length}`);
+            if (window.AndroidBridge && typeof window.AndroidBridge.logDebugTrace === 'function') {
+              window.AndroidBridge.logDebugTrace('LGMD_Detector', 'looming_alert', `count=${topLgmd.length},peakGrowth=${topLgmd[0].score},stmd=${topTargets.length}`);
+            }
+            if (useVoiceAssist && window.AndroidBridge && typeof window.AndroidBridge.speakAssist === 'function') {
+              window.AndroidBridge.speakAssist('Увага, швидке зближення попереду');
+            }
+          }
+        } else {
+          document.getElementById('hud-lgmd-count').textContent = '0';
+        }
+        window.__prevCellHits.set(cellHits);
+        window.__lastStmdCount = topTargets.length;
+        window.__lastLgmdCount = lgmdTargets.length;
+      } else {
+        document.getElementById('hud-stmd-count').textContent = '0';
+        document.getElementById('hud-lgmd-count').textContent = '0';
+        window.__lastStmdCount = 0;
+        window.__lastLgmdCount = 0;
+      }
+
+      if (useOcelli) {
+        vCtx.save();
+        vCtx.translate(visionCanvas.width / 2, (horizonY / vh) * visionCanvas.height);
+        vCtx.rotate(-rollRad);
+        vCtx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+        vCtx.setLineDash([8, 6]);
+        vCtx.lineWidth = 2;
+        vCtx.beginPath();
+        vCtx.moveTo(-visionCanvas.width, 0);
+        vCtx.lineTo(visionCanvas.width, 0);
+        vCtx.stroke();
+        vCtx.setLineDash([]);
+        vCtx.beginPath();
+        vCtx.arc(0, 0, 8, 0, Math.PI * 2);
+        vCtx.stroke();
+        vCtx.restore();
+      }
+
+      document.getElementById('hud-pitch').textContent = gyroState.pitch.toFixed(0) + '°';
+      const tileSum = document.getElementById('tile-summary');
+      if (tileSum) tileSum.textContent = `P:${gyroState.pitch.toFixed(0)}° S:${window.__lastStmdCount||0} L:${window.__lastLgmdCount||0}`;
+      document.getElementById('hud-roll').textContent = gyroState.roll.toFixed(1) + '°';
+      document.getElementById('hud-yaw').textContent = gyroState.yaw.toFixed(1) + '°';
+      document.getElementById('hud-ocelli-badge').textContent = useOcelli ? (gyroState.hasRealSensor ? 'OCELLI: LIVE' : 'OCELLI: SIM') : 'OCELLI: OFF';
+    }
+
+    // ==========================================
+    // 7. MAIN ANIMATION LOOP
+    // ==========================================
+    const clock = new THREE.Clock();
+    const tmpVec = new THREE.Vector3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      if (premiumActive) {
+        renderDragonflyVision(t);
+        return;
+      }
+
+      if (desiredQuat) {
+        camQuat.slerp(desiredQuat, 0.12);
+        if (desiredRadius !== null) {
+          camRadius += (desiredRadius - camRadius) * 0.12;
+        }
+        if (camQuat.angleTo(desiredQuat) < 0.004) {
+          camQuat.copy(desiredQuat);
+          if (desiredRadius !== null) camRadius = desiredRadius;
+          desiredQuat = null;
+          desiredRadius = null;
+        }
+      }
+
+      camera.position.set(0, 0, camRadius).applyQuaternion(camQuat).add(camTarget);
+      camera.up.set(0, 1, 0).applyQuaternion(camQuat);
+      camera.lookAt(camTarget);
+
+      if (flapEnabled) {
+        wingPivots.forEach(({ pivot, spec }) => {
+          const flap = Math.sin(t * 22 + spec.phase) * 0.34;
+          pivot.rotation.z = spec.side * flap;
+          pivot.rotation.x = Math.cos(t * 22 + spec.phase) * 0.25;
+        });
+      }
+
+      // Clamped 2D screen-space annotation pins (prevents edge clipping on 384x854)
+      const w = window.innerWidth, h = window.innerHeight;
+      FOV_LAYERS.forEach(layer => {
+        const el = pinElements[layer.id];
+        if (!showPins || !layer.visible) return;
+        tmpVec.set(layer.pinPos[0], layer.pinPos[1], layer.pinPos[2]).add(headCenter);
+        tmpVec.project(camera);
+        if (tmpVec.z > 1) {
+          el.style.opacity = '0';
+        } else {
+          el.style.opacity = '1';
+          const rawX = (tmpVec.x * 0.5 + 0.5) * w;
+          const rawY = (-tmpVec.y * 0.5 + 0.5) * h;
+          const clampedX = Math.max(16, Math.min(w - 16, rawX));
+          const clampedY = Math.max(96, Math.min(h - 72, rawY));
+          el.style.left = clampedX + 'px';
+          el.style.top = clampedY + 'px';
+          el.classList.toggle('flip-left', clampedX > w * 0.58);
+        }
+      });
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+    const chkLgmdEl = document.getElementById('chk-lgmd');
+    if (chkLgmdEl) chkLgmdEl.addEventListener('change', () => logUiEvent('toggle_lgmd', 'chk-lgmd', chkLgmdEl.checked));
+    const chkMotionEl = document.getElementById('chk-motion');
+    if (chkMotionEl) chkMotionEl.addEventListener('change', () => {
+      if (!chkMotionEl.checked && window.AndroidBridge && typeof window.AndroidBridge.resetMotionGridNative === 'function') {
+        window.AndroidBridge.resetMotionGridNative();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      prevFrameData = null;
+      if (window.AndroidBridge && typeof window.AndroidBridge.resetMotionGridNative === 'function') {
+        window.AndroidBridge.resetMotionGridNative();
+      }
+    });
+    window.__meganevraVoicePermissionDenied = () => {
+      const vc = document.getElementById('chk-voice-cmd');
+      if (vc) vc.checked = false;
+      const hb = document.getElementById('hud-voice-badge');
+      if (hb) hb.classList.add('hidden');
+      const ts = document.getElementById('voice-train-status');
+      if (ts) ts.textContent = 'Для голосового керування потрібен дозвіл на мікрофон.';
+    };
+    const chkVoiceEl = document.getElementById('chk-voice-assist');
+    if (chkVoiceEl) chkVoiceEl.addEventListener('change', () => {
+      logUiEvent('toggle_voice_assist', 'chk-voice-assist', chkVoiceEl.checked);
+      if (chkVoiceEl.checked && window.AndroidBridge && typeof window.AndroidBridge.speakAssistImmediate === 'function') {
+        window.AndroidBridge.speakAssistImmediate('Голосовий асистент бабки увімкнено офлайн.');
+      }
+    });
+
+    const btnExportFovDebug = document.getElementById('btn-export-fov-debug');
+    if (btnExportFovDebug) {
+      btnExportFovDebug.addEventListener('click', () => {
+        logUiEvent('export_fov_debug', 'btn-export-fov-debug');
+        const jsDebug = JSON.stringify({
+          module: 'dragonfly_fov_3d',
+          stmd_count: window.__lastStmdCount || 0,
+          lgmd_count: window.__lastLgmdCount || 0,
+          pitch_deg: Number(gyroState.pitch.toFixed(2)),
+          roll_deg: Number(gyroState.roll.toFixed(2)),
+          yaw_deg: Number(gyroState.yaw.toFixed(2)),
+          has_real_sensor: Boolean(gyroState.hasRealSensor),
+          silicon_snapshot: window.__latestSilicon || null
+        });
+        if (window.AndroidBridge && typeof window.AndroidBridge.exportDebugLog === 'function') {
+          window.AndroidBridge.exportDebugLog(jsDebug);
+        } else {
+          const blob = new Blob([jsDebug], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `meganevra_fov_debug_${Date.now()}.json`;
+          a.click();
+        }
+      });
+    }
+
+    window.__meganevraVolumeAssist = function() {
+      if (!window.AndroidBridge || typeof window.AndroidBridge.speakAssistImmediate !== 'function') return;
+      const stmd = window.__lastStmdCount || 0;
+      const lgmd = window.__lastLgmdCount || 0;
+      const sil = window.__latestSilicon;
+      const therm = sil && sil.thermal_status ? sil.thermal_status : 'OK';
+      const msg = lgmd > 0
+        ? `Тривога зіткнення: ${lgmd} загроз, рухомих цілей ${stmd}, нахил ${gyroState.pitch.toFixed(0)} градусів.`
+        : `Огляд чистий. Рухомих цілей ${stmd}, нахил ${gyroState.pitch.toFixed(0)} градусів, термостатус ${therm}.`;
+      window.AndroidBridge.speakAssistImmediate(msg);
+      return 'spoken';
+    };
+    // --- COLLAPSIBLE HUD TILE, SETTINGS, AUTO B&W PHOTO & OFFLINE VOICE CONTROL (v2.3.7) ---
+    function captureBwPhoto(reason, stmdCnt, lgmdCnt) {
+      const c = document.createElement('canvas');
+      const bwW = 640, bwH = 400;
+      c.width = bwW; c.height = bwH;
+      const ctx = c.getContext('2d');
+      if (camStream && camVideo.readyState >= 2) {
+        ctx.drawImage(camVideo, 0, 0, bwW, bwH);
+      } else {
+        ctx.drawImage(offCanvas, 0, 0, bwW, bwH);
+      }
+      const imgData = ctx.getImageData(0, 0, bwW, bwH);
+      const px = imgData.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const y = Math.min(255, Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]));
+        px[i] = y; px[i + 1] = y; px[i + 2] = y;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(0, bwH - 22, bwW, 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`MEGANEVRA BW • ${reason} • S:${stmdCnt||0} L:${lgmdCnt||0} • P:${gyroState.pitch.toFixed(0)}°`, 8, bwH - 7);
+      const dataUrl = c.toDataURL('image/png');
+      const fname = `meganevra_bw_${reason.toLowerCase()}_${Date.now()}.png`;
+      logUiEvent('auto_bw_photo', reason, fname);
+      if (window.AndroidBridge && typeof window.AndroidBridge.logDebugTrace === 'function') {
+        window.AndroidBridge.logDebugTrace('AutoBwPhoto', 'captured', `${reason}:${fname}`);
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.saveBwPngSilent === 'function') {
+        window.AndroidBridge.saveBwPngSilent(fname, dataUrl);
+      } else {
+        const a = document.createElement('a');
+        a.href = dataUrl; a.download = fname; a.click();
+      }
+    }
+
+    const topStripEl = document.getElementById('premium-top-strip');
+    const topTileEl = document.getElementById('premium-top-tile');
+    document.getElementById('btn-hud-tile-collapse').addEventListener('click', () => {
+      topStripEl.classList.add('hidden');
+      topTileEl.classList.remove('hidden');
+      logUiEvent('hud_tile_collapse', 'btn-hud-tile-collapse');
+    });
+    topTileEl.addEventListener('click', () => {
+      topTileEl.classList.add('hidden');
+      topStripEl.classList.remove('hidden');
+      logUiEvent('hud_tile_expand', 'premium-top-tile');
+    });
+
+    const settingsPanelEl = document.getElementById('settings-panel');
+    document.getElementById('btn-settings-toggle').addEventListener('click', () => {
+      settingsPanelEl.classList.toggle('hidden');
+      if (window.AndroidBridge && typeof window.AndroidBridge.getVoiceKeyword === 'function') {
+        document.getElementById('inp-voice-keyword').value = window.AndroidBridge.getVoiceKeyword();
+      }
+      logUiEvent('settings_toggle', 'btn-settings-toggle');
+    });
+    document.getElementById('btn-settings-close').addEventListener('click', () => {
+      settingsPanelEl.classList.add('hidden');
+    });
+    document.getElementById('btn-bw-snap').addEventListener('click', () => {
+      captureBwPhoto('MANUAL', window.__lastStmdCount || 0, window.__lastLgmdCount || 0);
+    });
+
+    let activeVoiceKeyword = (window.AndroidBridge && typeof window.AndroidBridge.getVoiceKeyword === 'function')
+      ? window.AndroidBridge.getVoiceKeyword() : 'бабка';
+    document.getElementById('inp-voice-keyword').value = activeVoiceKeyword;
+
+    document.getElementById('btn-save-keyword').addEventListener('click', () => {
+      const kw = (document.getElementById('inp-voice-keyword').value || 'бабка').trim().toLowerCase();
+      activeVoiceKeyword = kw;
+      if (window.AndroidBridge && typeof window.AndroidBridge.setVoiceKeyword === 'function') {
+        window.AndroidBridge.setVoiceKeyword(kw);
+      }
+      document.getElementById('voice-train-status').textContent = `Збережено ключ-слово: «${kw}»`;
+      logUiEvent('voice_keyword_save', 'btn-save-keyword', kw);
+    });
+
+    const chkVoiceCmd = document.getElementById('chk-voice-cmd');
+    chkVoiceCmd.addEventListener('change', () => {
+      const badge = document.getElementById('hud-voice-badge');
+      badge.classList.toggle('hidden', !chkVoiceCmd.checked);
+      logUiEvent('voice_control_toggle', 'chk-voice-cmd', chkVoiceCmd.checked);
+      if (window.AndroidBridge) {
+        if (chkVoiceCmd.checked && typeof window.AndroidBridge.startVoiceControl === 'function') {
+          window.AndroidBridge.startVoiceControl(false);
+        } else if (!chkVoiceCmd.checked && typeof window.AndroidBridge.stopVoiceControl === 'function') {
+          window.AndroidBridge.stopVoiceControl();
+        }
+      }
+    });
+
+    function flashCommandButton(btnId, durationMs = 950) {
+      const el = document.getElementById(btnId);
+      if (!el) return;
+      el.classList.add('cmd-active-glow');
+      setTimeout(() => el.classList.remove('cmd-active-glow'), durationMs);
+    }
+
+    ['btn-pano-convert', 'btn-bw-snap', 'btn-pano-export', 'btn-export-fov-debug'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => flashCommandButton(id, 950));
+    });
+
+    const OP_STEPS = [
+      { key: 'keyword', prompt: 'Крок 1 з 6: скажіть ваше ключове слово для Ч/Б фото', btn: 'btn-bw-snap' },
+      { key: 'pano', prompt: 'Крок 2 з 6: скажіть команду «пано»', btn: 'btn-pano-mode' },
+      { key: 'start', prompt: 'Крок 3 з 6: скажіть команду «старт»', btn: 'btn-pano-rec' },
+      { key: 'stop', prompt: 'Крок 4 з 6: скажіть команду «стоп»', btn: 'btn-pano-rec' },
+      { key: 'convert', prompt: 'Крок 5 з 6: скажіть команду «конвертуй»', btn: 'btn-pano-convert' },
+      { key: 'photo', prompt: 'Крок 6 з 6: скажіть команду «фото»', btn: 'btn-bw-snap' }
+    ];
+    let operatorAliases = {};
+    try { operatorAliases = JSON.parse(localStorage.getItem('meganevra_op_aliases') || '{}'); } catch (_) {}
+    let operatorTrainIdx = -1;
+    let trainSamples = [];
+
+    document.getElementById('btn-train-keyword').addEventListener('click', () => {
+      operatorTrainIdx = -1;
+      trainSamples = [];
+      flashCommandButton('btn-train-keyword', 1200);
+      document.getElementById('operator-train-bar').classList.add('hidden');
+      document.getElementById('voice-train-status').textContent = 'Тренування: скажіть слово 1 з 3...';
+      logUiEvent('voice_keyword_train_start', 'btn-train-keyword');
+      if (window.AndroidBridge && typeof window.AndroidBridge.startVoiceControl === 'function') {
+        window.AndroidBridge.startVoiceControl(true);
+      }
+    });
+
+    document.getElementById('btn-operator-train').addEventListener('click', () => {
+      trainSamples = [];
+      operatorTrainIdx = 0;
+      flashCommandButton('btn-operator-train', 1200);
+      document.getElementById('operator-train-bar').classList.remove('hidden');
+      document.getElementById('operator-train-fill').style.width = '10%';
+      const step = OP_STEPS[0];
+      flashCommandButton(step.btn, 1800);
+      document.getElementById('voice-train-status').textContent = step.prompt;
+      if (window.AndroidBridge && typeof window.AndroidBridge.speakAssistImmediate === 'function') {
+        window.AndroidBridge.speakAssistImmediate(step.prompt);
+      }
+      logUiEvent('operator_train_start', 'btn-operator-train');
+      if (window.AndroidBridge && typeof window.AndroidBridge.logDebugTrace === 'function') {
+        window.AndroidBridge.logDebugTrace('OperatorTrain', 'start', '6-step wizard');
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.startVoiceControl === 'function') {
+        window.AndroidBridge.startVoiceControl(true);
+      }
+    });
+
+    window.__meganevraOnVoiceTranscript = function(rawText, isTraining) {
+      const txt = String(rawText || '').trim().toLowerCase();
+      if (!txt) return;
+      const st = document.getElementById('voice-train-status');
+
+      if (isTraining && operatorTrainIdx >= 0) {
+        const cur = OP_STEPS[operatorTrainIdx];
+        flashCommandButton(cur.btn, 1000);
+        if (cur.key === 'keyword') {
+          activeVoiceKeyword = txt;
+          document.getElementById('inp-voice-keyword').value = txt;
+          if (window.AndroidBridge && typeof window.AndroidBridge.setVoiceKeyword === 'function') {
+            window.AndroidBridge.setVoiceKeyword(txt);
+          }
+        } else {
+          operatorAliases[cur.key] = txt;
+          try { localStorage.setItem('meganevra_op_aliases', JSON.stringify(operatorAliases)); } catch (_) {}
+        }
+        logUiEvent('operator_train_step', cur.key, txt);
+        if (window.AndroidBridge && typeof window.AndroidBridge.logDebugTrace === 'function') {
+          window.AndroidBridge.logDebugTrace('OperatorTrain', `step_${cur.key}`, txt);
+        }
+        operatorTrainIdx++;
+        const pct = Math.round((operatorTrainIdx / OP_STEPS.length) * 100);
+        document.getElementById('operator-train-fill').style.width = `${pct}%`;
+
+        if (operatorTrainIdx < OP_STEPS.length) {
+          const nxt = OP_STEPS[operatorTrainIdx];
+          flashCommandButton(nxt.btn, 1800);
+          st.textContent = `Ок («${txt}»). ${nxt.prompt}`;
+          if (window.AndroidBridge && typeof window.AndroidBridge.speakAssistImmediate === 'function') {
+            window.AndroidBridge.speakAssistImmediate(nxt.prompt);
+          }
+        } else {
+          operatorTrainIdx = -1;
+          st.textContent = `Навчання оператора завершено! Ключ: «${activeVoiceKeyword}»`;
+          if (window.AndroidBridge && typeof window.AndroidBridge.speakAssistImmediate === 'function') {
+            window.AndroidBridge.speakAssistImmediate('Навчання оператора завершено.');
+          }
+          logUiEvent('operator_train_complete', 'btn-operator-train', activeVoiceKeyword);
+          if (chkVoiceCmd.checked && window.AndroidBridge && typeof window.AndroidBridge.startVoiceControl === 'function') {
+            window.AndroidBridge.startVoiceControl(false);
+          } else if (window.AndroidBridge && typeof window.AndroidBridge.stopVoiceControl === 'function') {
+            window.AndroidBridge.stopVoiceControl();
+          }
+        }
+        return;
+      }
+
+      if (isTraining) {
+        trainSamples.push(txt);
+        if (trainSamples.length < 3) {
+          st.textContent = `Зразок ${trainSamples.length}/3: «${txt}». Скажіть ще раз...`;
+        } else {
+          const counts = {};
+          trainSamples.forEach(s => { counts[s] = (counts[s] || 0) + 1; });
+          const chosen = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || txt;
+          activeVoiceKeyword = chosen;
+          document.getElementById('inp-voice-keyword').value = chosen;
+          if (window.AndroidBridge && typeof window.AndroidBridge.setVoiceKeyword === 'function') {
+            window.AndroidBridge.setVoiceKeyword(chosen);
+          }
+          if (window.AndroidBridge && typeof window.AndroidBridge.speakAssistImmediate === 'function') {
+            window.AndroidBridge.speakAssistImmediate(`Ключове слово збережено: ${chosen}`);
+          }
+          st.textContent = `Готово! Навчено: «${chosen}» (${trainSamples.join(', ')})`;
+          flashCommandButton('btn-bw-snap', 1100);
+          logUiEvent('voice_keyword_trained', 'btn-train-keyword', chosen);
+          if (chkVoiceCmd.checked && window.AndroidBridge && typeof window.AndroidBridge.startVoiceControl === 'function') {
+            window.AndroidBridge.startVoiceControl(false);
+          } else if (window.AndroidBridge && typeof window.AndroidBridge.stopVoiceControl === 'function') {
+            window.AndroidBridge.stopVoiceControl();
+          }
+        }
+        return;
+      }
+
+      logUiEvent('voice_command_rx', 'OfflineVoiceCommander', txt);
+      st.textContent = `Команда: «${txt}»`;
+      if ((activeVoiceKeyword && txt.includes(activeVoiceKeyword)) || txt.includes('фото') || txt.includes('знімок') || (operatorAliases.photo && txt.includes(operatorAliases.photo))) {
+        flashCommandButton('btn-bw-snap', 1100);
+        flashCommandButton('btn-settings-toggle', 900);
+        captureBwPhoto('VOICE', window.__lastStmdCount || 0, window.__lastLgmdCount || 0);
+      } else if (txt.includes('пано') || (operatorAliases.pano && txt.includes(operatorAliases.pano))) {
+        flashCommandButton('btn-pano-mode', 1100);
+        if (!panoModeActive) document.getElementById('btn-pano-mode').click();
+      } else if (txt.includes('старт') || txt.includes('запис') || (operatorAliases.start && txt.includes(operatorAliases.start))) {
+        flashCommandButton('btn-pano-rec', 1100);
+        if (panoModeActive && !panoRecording) document.getElementById('btn-pano-rec').click();
+      } else if (txt.includes('стоп') || (operatorAliases.stop && txt.includes(operatorAliases.stop))) {
+        flashCommandButton('btn-pano-rec', 1100);
+        if (panoRecording) document.getElementById('btn-pano-rec').click();
+      } else if (txt.includes('конверт') || (operatorAliases.convert && txt.includes(operatorAliases.convert))) {
+        flashCommandButton('btn-pano-convert', 1400);
+        document.getElementById('btn-pano-convert').click();
+      }
+    };
+  </script>
+</body>
+</html>

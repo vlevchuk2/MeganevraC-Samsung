@@ -1,0 +1,616 @@
+{
+  "app_version": "2.1.0",
+  "timestamp_utc": "2026-12-13T05:24:51.365Z",
+  "user_agent": "Mozilla/5.0 (Linux; Android 16; SM-A336B Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.92 Mobile Safari/537.36",
+  "hardware_concurrency": 8,
+  "gpu": {
+    "renderer": "Mali-G68",
+    "vendor": "ARM",
+    "screen": "384x854 @ DPR 2.8125"
+  },
+  "display_benchmark": {
+    "duration_ms": 5000,
+    "frames_recorded": 442,
+    "avg_fps": 88.29,
+    "p95_frame_ms": 11.3,
+    "max_frame_ms": 27.6
+  },
+  "web_orientation": {
+    "samples": 261,
+    "hz": 52.2,
+    "first": {
+      "t": 19112,
+      "alpha": 302.8,
+      "beta": 92.3,
+      "gamma": -64.7
+    },
+    "last": {
+      "t": 25329,
+      "alpha": 250.6,
+      "beta": 82.4,
+      "gamma": -29
+    }
+  },
+  "native_android_sensors": {
+    "gyro_events": 14846,
+    "mag_events": 13847,
+    "gyro_rad_s": [
+      -0.009162978,
+      0.007330383,
+      -0.002443461
+    ],
+    "mag_uT": [
+      1.3199999,
+      -37.5,
+      -24.84
+    ]
+  },
+  "camera": {
+    "available": true,
+    "label": "camera 2, facing back",
+    "width": 640,
+    "height": 480,
+    "fps": 30
+  },
+  "interaction_summary": {
+    "total_events": 77,
+    "by_action": {
+      "launch": 1,
+      "page_open": 5,
+      "run_hw_test_start": 2,
+      "run_hw_test_complete": 2,
+      "push_github": 3,
+      "save_connector": 1,
+      "navigate": 4,
+      "orbit_drag_end": 16,
+      "view_preset": 11,
+      "toggle_mobile_drawer": 9,
+      "slider_opacity": 2,
+      "toggle_layer": 20,
+      "select_layer": 1
+    },
+    "by_source": {
+      "app_lifecycle": 1,
+      "dragonfly_hw_test_logger": 9,
+      "native_dialog": 1,
+      "native_topbar": 4,
+      "dragonfly_fov_3d": 62
+    }
+  },
+  "user_interactions": [
+    {
+      "ts_ms": 1797139201907,
+      "source": "app_lifecycle",
+      "action": "launch",
+      "target": "MainActivity",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139203376,
+      "source": "dragonfly_hw_test_logger",
+      "action": "page_open",
+      "target": "dragonfly_hw_test_logger",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139210298,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_start",
+      "target": "btn-run-test"
+    },
+    {
+      "ts_ms": 1797139218854,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_complete",
+      "target": "btn-run-test",
+      "detail": "fps=84.6"
+    },
+    {
+      "ts_ms": 1797139225039,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    },
+    {
+      "ts_ms": 1797139243511,
+      "source": "native_dialog",
+      "action": "save_connector",
+      "target": "gh_connector",
+      "detail": "vlevchuk2/Meganevra"
+    },
+    {
+      "ts_ms": 1797139246666,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    },
+    {
+      "ts_ms": 1797139259323,
+      "source": "native_topbar",
+      "action": "navigate",
+      "target": "btn3d",
+      "detail": "dragonfly_fov_3d.html"
+    },
+    {
+      "ts_ms": 1797139259620,
+      "source": "dragonfly_fov_3d",
+      "action": "page_open",
+      "target": "dragonfly_fov_3d",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139268947,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.00,phi=2.28"
+    },
+    {
+      "ts_ms": 1797139280232,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.55,phi=2.59"
+    },
+    {
+      "ts_ms": 1797139280240,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-dorsal",
+      "detail": "Dorsal"
+    },
+    {
+      "ts_ms": 1797139283105,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-1.13,phi=0.08"
+    },
+    {
+      "ts_ms": 1797139284273,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-lateral",
+      "detail": "Lateral"
+    },
+    {
+      "ts_ms": 1797139286672,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=1.66,phi=1.54"
+    },
+    {
+      "ts_ms": 1797139286680,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-frontal",
+      "detail": "Frontal"
+    },
+    {
+      "ts_ms": 1797139289566,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=0.02,phi=1.53"
+    },
+    {
+      "ts_ms": 1797139289574,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-orbit",
+      "detail": "3D Orbit"
+    },
+    {
+      "ts_ms": 1797139306112,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=0.89,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139306117,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "open"
+    },
+    {
+      "ts_ms": 1797139310502,
+      "source": "dragonfly_fov_3d",
+      "action": "slider_opacity",
+      "target": "mobile",
+      "detail": "61%"
+    },
+    {
+      "ts_ms": 1797139311383,
+      "source": "dragonfly_fov_3d",
+      "action": "slider_opacity",
+      "target": "mobile",
+      "detail": "48%"
+    },
+    {
+      "ts_ms": 1797139312711,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139313468,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "visible"
+    },
+    {
+      "ts_ms": 1797139314191,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139315934,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=0.90,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139315938,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "ventral",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139316297,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "fovea",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139316543,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "bino",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139316934,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "right",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139317233,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "left",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139319508,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=0.30,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139319514,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "visible"
+    },
+    {
+      "ts_ms": 1797139324563,
+      "source": "native_topbar",
+      "action": "navigate",
+      "target": "btn3d",
+      "detail": "dragonfly_fov_3d.html"
+    },
+    {
+      "ts_ms": 1797139324739,
+      "source": "dragonfly_fov_3d",
+      "action": "page_open",
+      "target": "dragonfly_fov_3d",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139325266,
+      "source": "native_topbar",
+      "action": "navigate",
+      "target": "btn3d",
+      "detail": "dragonfly_fov_3d.html"
+    },
+    {
+      "ts_ms": 1797139325400,
+      "source": "dragonfly_fov_3d",
+      "action": "page_open",
+      "target": "dragonfly_fov_3d",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139328730,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "open"
+    },
+    {
+      "ts_ms": 1797139332158,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "left",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139332617,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "right",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139333099,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "bino",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139333553,
+      "source": "dragonfly_fov_3d",
+      "action": "select_layer",
+      "target": "ventral",
+      "detail": "mobile_drawer"
+    },
+    {
+      "ts_ms": 1797139334104,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "ventral",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139334602,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "fovea",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139361079,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.73,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139361087,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139362014,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "visible"
+    },
+    {
+      "ts_ms": 1797139374747,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.82,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139374761,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "close"
+    },
+    {
+      "ts_ms": 1797139384234,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-1.25,phi=2.54"
+    },
+    {
+      "ts_ms": 1797139384242,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-dorsal",
+      "detail": "Dorsal"
+    },
+    {
+      "ts_ms": 1797139407098,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.10,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139407117,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-lateral",
+      "detail": "Lateral"
+    },
+    {
+      "ts_ms": 1797139410128,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "open"
+    },
+    {
+      "ts_ms": 1797139411805,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139414204,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "close"
+    },
+    {
+      "ts_ms": 1797139415777,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-frontal",
+      "detail": "Frontal"
+    },
+    {
+      "ts_ms": 1797139418709,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "open"
+    },
+    {
+      "ts_ms": 1797139420106,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "visible"
+    },
+    {
+      "ts_ms": 1797139423988,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=0.01,phi=1.58"
+    },
+    {
+      "ts_ms": 1797139426471,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "close"
+    },
+    {
+      "ts_ms": 1797139439450,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.68,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139439464,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "open"
+    },
+    {
+      "ts_ms": 1797139440345,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "blind",
+      "detail": "hidden"
+    },
+    {
+      "ts_ms": 1797139441570,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_layer",
+      "target": "ventral",
+      "detail": "visible"
+    },
+    {
+      "ts_ms": 1797139443266,
+      "source": "dragonfly_fov_3d",
+      "action": "toggle_mobile_drawer",
+      "target": "mob-drawer",
+      "detail": "close"
+    },
+    {
+      "ts_ms": 1797139448174,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=-0.77,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139448179,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-lateral",
+      "detail": "Lateral"
+    },
+    {
+      "ts_ms": 1797139457511,
+      "source": "dragonfly_fov_3d",
+      "action": "orbit_drag_end",
+      "target": "webgl_canvas",
+      "detail": "theta=2.29,phi=3.04"
+    },
+    {
+      "ts_ms": 1797139457515,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-dorsal",
+      "detail": "Dorsal"
+    },
+    {
+      "ts_ms": 1797139460943,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-lateral",
+      "detail": "Lateral"
+    },
+    {
+      "ts_ms": 1797139462739,
+      "source": "dragonfly_fov_3d",
+      "action": "view_preset",
+      "target": "btn-view-frontal",
+      "detail": "Frontal"
+    },
+    {
+      "ts_ms": 1797139465989,
+      "source": "native_topbar",
+      "action": "navigate",
+      "target": "btnTest",
+      "detail": "dragonfly_hw_test_logger.html"
+    },
+    {
+      "ts_ms": 1797139466228,
+      "source": "dragonfly_hw_test_logger",
+      "action": "page_open",
+      "target": "dragonfly_hw_test_logger",
+      "detail": "v2.1.0"
+    },
+    {
+      "ts_ms": 1797139485058,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_start",
+      "target": "btn-run-test"
+    },
+    {
+      "ts_ms": 1797139491359,
+      "source": "dragonfly_hw_test_logger",
+      "action": "run_hw_test_complete",
+      "target": "btn-run-test",
+      "detail": "fps=88.3"
+    },
+    {
+      "ts_ms": 1797139495969,
+      "source": "dragonfly_hw_test_logger",
+      "action": "push_github",
+      "target": "btn-push-github"
+    }
+  ]
+}

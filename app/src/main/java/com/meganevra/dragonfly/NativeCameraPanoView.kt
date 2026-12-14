@@ -1,0 +1,821 @@
+package com.meganevra.dragonfly
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.SeekBar
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Stage 2 Native CameraX -> C Core (dragonfly_core.c) Live FOV & 360° Panorama Engine.
+ * Zero WebView overhead: YUV_420_888 DirectByteBuffers are processed directly in C.
+ */
+class NativeCameraPanoView(
+    private val context: Context,
+    private val lifecycleOwner: LifecycleOwner,
+    private val getImuJson: () -> String,
+    private val processYuvNative: (
+        y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
+        w: Int, h: Int, yStride: Int, uvStride: Int, uvPixStride: Int,
+        rotDeg: Int, outBmp: Bitmap, flags: Int
+    ) -> IntArray,
+    private val panoResetNative: () -> Unit,
+    private val panoCaptureNative: (
+        y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
+        w: Int, h: Int, yStride: Int, uvStride: Int, uvPixStride: Int,
+        rotDeg: Int, yawDeg: Float, pitchDeg: Float
+    ) -> Int,
+    private val panoAssembleNative: (outBmp: Bitmap, applyDragonfly: Int) -> IntArray,
+    private val onSavePngBitmap: (filename: String, bmp: Bitmap) -> Unit,
+    private val onRequestCameraPermission: () -> Unit,
+    private val onToggleVoice: () -> Boolean,
+    private val onSpeakAssist: (String) -> Unit,
+    private val onNightModeChanged: (Boolean) -> Unit,
+    private val onLogTrace: (tag: String, action: String, detail: String) -> Unit
+) {
+
+    val rootView: FrameLayout
+    private val canvasView: FovRenderView
+    private val tvTelemetry: TextView
+    private val tvPanoStatus: TextView
+    private val tvVoiceEngine: TextView
+    private val chkVoiceTts: CheckBox
+    private val ivPanoPreview: ImageView
+    private val btnPanoRec: Button
+    private val btnPanoConvert: Button
+    private val btnBwNow: Button
+    private val btnVoice: Button
+    private val btnTorch: Button
+    private val btnNight: Button
+    private val topHud: LinearLayout
+    private val bottomPanel: LinearLayout
+    private val strobeRow: LinearLayout
+    private val tvStrobeHz: TextView
+    private val sbStrobeHz: SeekBar
+    private val chkAutoBw: CheckBox
+    private val chkLptcFfi: CheckBox
+    private val chkUv: CheckBox
+
+    private val camBitmap = Bitmap.createBitmap(240, 150, Bitmap.Config.ARGB_8888)
+    private val panoBitmap = Bitmap.createBitmap(1440, 480, Bitmap.Config.ARGB_8888)
+    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    enum class TorchMode { OFF, TORCH, STROBE }
+    enum class NightModePref { AUTO, NIGHT, DAY }
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var boundCamera: Camera? = null
+    private val strobeHandler = Handler(Looper.getMainLooper())
+    private var torchMode = TorchMode.OFF
+    private var strobeHz = 4
+    private var strobeStateOn = false
+    private var nightPref = NightModePref.AUTO
+    @Volatile
+    private var isNightRedActive = false
+    @Volatile
+    private var ambientLux = 999f
+    private var lowLumaStreak = 0
+    private var highLumaStreak = 0
+    private var isActive = false
+    private var panoRecording = false
+    @Volatile
+    private var panoConverting = false
+    private var lastPanoYaw = -999f
+    private var lastAutoBwMs = 0L
+    private var yFallback: ByteBuffer? = null
+    private var uFallback: ByteBuffer? = null
+    private var vFallback: ByteBuffer? = null
+
+    @Volatile
+    private var latestDetections = IntArray(16)
+
+    @Volatile
+    private var latestPitch = 0f
+
+    @Volatile
+    private var latestRoll = 0f
+
+    @Volatile
+    private var latestYaw = 0f
+
+    init {
+        val dp = context.resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).roundToInt()
+
+        rootView = FrameLayout(context).apply {
+            setBackgroundColor(Color.parseColor("#020617"))
+            visibility = View.GONE
+        }
+
+        canvasView = FovRenderView(context)
+        rootView.addView(canvasView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        // Top HUD Strip
+        topHud = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(10), px(8), px(10), px(8))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(185, 15, 23, 42))
+                cornerRadius = px(10).toFloat()
+            }
+        }
+        tvTelemetry = TextView(context).apply {
+            text = "C-CORE CAM • IMU: -- | FFI: OK"
+            setTextColor(Color.parseColor("#38bdf8"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvVoiceEngine = TextView(context).apply {
+            text = "AI Голос: Android SpeechRecognizer (Offline) + Android TTS (Offline)"
+            setTextColor(Color.parseColor("#94a3b8"))
+            textSize = 9.5f
+            typeface = Typeface.MONOSPACE
+        }
+        topHud.addView(tvTelemetry)
+        topHud.addView(tvVoiceEngine)
+
+        rootView.addView(topHud, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        ).apply { setMargins(px(8), px(8), px(8), 0) })
+
+        // Bottom Controls + Panorama Strip
+        bottomPanel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(10), px(8), px(10), px(10))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(205, 15, 23, 42))
+                cornerRadius = px(12).toFloat()
+            }
+        }
+
+        ivPanoPreview = ImageView(context).apply {
+            visibility = View.GONE
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+        }
+        bottomPanel.addView(ivPanoPreview, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, px(90)
+        ).apply { bottomMargin = px(6) })
+
+        tvPanoStatus = TextView(context).apply {
+            text = "360° Панорама (C Core): готова до запису"
+            setTextColor(Color.parseColor("#fbbf24"))
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+        }
+        bottomPanel.addView(tvPanoStatus)
+
+        val chkRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        chkUv = CheckBox(context).apply {
+            text = "УФ"; isChecked = true; textSize = 11f; setTextColor(Color.WHITE)
+        }
+        chkLptcFfi = CheckBox(context).apply {
+            text = "LPTC/FFI"; isChecked = true; textSize = 11f; setTextColor(Color.parseColor("#34d399"))
+        }
+        chkAutoBw = CheckBox(context).apply {
+            text = "Авто Ч/Б"; isChecked = false; textSize = 10.5f; setTextColor(Color.WHITE)
+        }
+        chkVoiceTts = CheckBox(context).apply {
+            text = "TTS"; isChecked = true; textSize = 10.5f; setTextColor(Color.parseColor("#38bdf8"))
+        }
+        fun makeSmallBtn(title: String, bg: String, fg: String) = Button(context).apply {
+            text = title
+            textSize = 10f
+            isAllCaps = false
+            setTextColor(Color.parseColor(fg))
+            setPadding(px(6), px(2), px(6), px(2))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(bg))
+                cornerRadius = px(8).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = px(4)
+            }
+        }
+        btnTorch = makeSmallBtn("Ліхтар: OFF", "#334155", "#f8fafc")
+        btnNight = makeSmallBtn("Ніч: АВТО", "#1e293b", "#e2e8f0")
+        chkRow.addView(chkUv)
+        chkRow.addView(chkLptcFfi)
+        chkRow.addView(chkAutoBw)
+        chkRow.addView(chkVoiceTts)
+        chkRow.addView(btnTorch)
+        chkRow.addView(btnNight)
+        bottomPanel.addView(chkRow)
+
+        strobeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, px(2), 0, px(4))
+        }
+        tvStrobeHz = TextView(context).apply {
+            text = "Строб: 4 Hz"
+            setTextColor(Color.parseColor("#fbbf24"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, 0, px(8), 0)
+        }
+        sbStrobeHz = SeekBar(context).apply {
+            max = 19 // 1..20 Hz
+            progress = strobeHz - 1
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    strobeHz = progress + 1
+                    tvStrobeHz.text = "Строб: $strobeHz Hz"
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    onLogTrace("NativeTorch", "strobe_hz", "$strobeHz")
+                }
+            })
+        }
+        strobeRow.addView(tvStrobeHz)
+        strobeRow.addView(sbStrobeHz)
+        bottomPanel.addView(strobeRow)
+
+        val btnRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, px(4), 0, 0)
+        }
+        fun makeBtn(title: String, bg: String, fg: String) = Button(context).apply {
+            text = title
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor(fg))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(bg))
+                cornerRadius = px(8).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = px(6)
+            }
+        }
+        btnPanoRec = makeBtn("Запис 360°", "#f59e0b", "#020617")
+        btnPanoConvert = makeBtn("Конверт", "#10b981", "#020617")
+        btnBwNow = makeBtn("Ч/Б Фото", "#334155", "#f8fafc")
+        btnVoice = makeBtn("Голос: OFF", "#1e293b", "#e2e8f0")
+        btnRow.addView(btnPanoRec)
+        btnRow.addView(btnPanoConvert)
+        btnRow.addView(btnBwNow)
+        btnRow.addView(btnVoice)
+        bottomPanel.addView(btnRow)
+
+        rootView.addView(bottomPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply { setMargins(px(8), 0, px(8), px(8)) })
+
+        btnPanoRec.setOnClickListener {
+            if (!panoRecording) {
+                panoResetNative()
+                lastPanoYaw = -999f
+                panoRecording = true
+                ivPanoPreview.visibility = View.GONE
+                btnPanoRec.text = "Стоп 360°"
+                tvPanoStatus.text = "360° Панорама: обертайте камеру..."
+                onLogTrace("NativePanoC", "start_recording", "1440x480")
+            } else {
+                panoRecording = false
+                btnPanoRec.text = "Запис 360° (C)"
+                tvPanoStatus.text = "360° Панорама: пауза (натисніть Конвертувати)"
+                onLogTrace("NativePanoC", "stop_recording", "paused")
+            }
+        }
+
+        btnPanoConvert.setOnClickListener {
+            if (panoConverting) return@setOnClickListener
+            panoRecording = false
+            panoConverting = true
+            btnPanoRec.text = "Запис 360°"
+            btnPanoConvert.isEnabled = false
+            tvPanoStatus.text = "Зшивання 360° (C Core)..."
+            thread(name = "MeganevraPanoAssemble") {
+                val stats = panoAssembleNative(panoBitmap, 1)
+                rootView.post {
+                    panoConverting = false
+                    btnPanoConvert.isEnabled = true
+                    ivPanoPreview.setImageBitmap(panoBitmap)
+                    ivPanoPreview.visibility = View.VISIBLE
+                    tvPanoStatus.text = "Готово (C): ${stats[0]} кадрів, ${stats[1]}% покриття"
+                    onSavePngBitmap("meganevra_pano_c_${System.currentTimeMillis()}.png", panoBitmap)
+                    onLogTrace("NativePanoC", "assemble_and_save", "frames=${stats[0]},cov=${stats[1]}%")
+                }
+            }
+        }
+
+        btnBwNow.setOnClickListener {
+            saveBwSnapshot("MANUAL", latestDetections[1], latestDetections[2])
+        }
+
+        btnVoice.setOnClickListener {
+            val active = onToggleVoice()
+            setVoiceListeningUi(active)
+        }
+
+        btnTorch.setOnClickListener {
+            val next = when (torchMode) {
+                TorchMode.OFF -> TorchMode.TORCH
+                TorchMode.TORCH -> TorchMode.STROBE
+                TorchMode.STROBE -> TorchMode.OFF
+            }
+            setTorchMode(next)
+        }
+
+        btnNight.setOnClickListener {
+            nightPref = when (nightPref) {
+                NightModePref.AUTO -> NightModePref.NIGHT
+                NightModePref.NIGHT -> NightModePref.DAY
+                NightModePref.DAY -> NightModePref.AUTO
+            }
+            evaluateNightMode(latestDetections.getOrElse(15) { 128 }, forceEval = true)
+            onLogTrace("NativeNightMode", "pref_changed", nightPref.name)
+        }
+    }
+
+    fun updateVoiceEngineStatus(statusText: String) {
+        rootView.post {
+            tvVoiceEngine.text = statusText
+        }
+    }
+
+    fun setVoiceListeningUi(active: Boolean) {
+        rootView.post {
+            btnVoice.text = if (active) "Голос: ON" else "Голос: OFF"
+            (btnVoice.background as? GradientDrawable)?.setColor(
+                Color.parseColor(if (active) "#0284c7" else "#1e293b")
+            )
+        }
+    }
+
+    fun handleVoiceCommand(rawText: String, keyword: String): Boolean {
+        val norm = rawText.lowercase().trim()
+        if (norm.isBlank()) return false
+        val hasStop = norm.contains("стоп") || norm.contains("пауза") || norm.contains("stop")
+        val hasConvert = norm.contains("конверт") || norm.contains("зшит") || norm.contains("convert")
+        val hasPhoto = norm.contains("фото") || norm.contains("знімок") || norm.contains("ч/б") || norm.contains("photo") || norm.contains("snap")
+        val hasStart = norm.contains("запис") || norm.contains("старт") || norm.contains("панорам") || norm.contains("start") || norm.contains("record")
+        val hasAuto = norm.contains("авто") || norm.contains("auto")
+        val hasStrobe = norm.contains("строб") || norm.contains("strobe")
+        val hasTorch = norm.contains("ліхтар") || norm.contains("світло") || norm.contains("torch") || norm.contains("flash")
+        val hasNight = norm.contains("ніч") || norm.contains("night")
+        val hasDay = norm.contains("день") || norm.contains("day")
+
+        var handled = false
+        when {
+            hasStop && panoRecording -> {
+                btnPanoRec.performClick()
+                onSpeakAssist("Панораму зупинено")
+                handled = true
+            }
+            hasConvert -> {
+                btnPanoConvert.performClick()
+                onSpeakAssist("Конвертую панораму")
+                handled = true
+            }
+            hasPhoto -> {
+                btnBwNow.performClick()
+                onSpeakAssist("Чорно-біле фото збережено")
+                handled = true
+            }
+            hasStart && !panoRecording -> {
+                btnPanoRec.performClick()
+                onSpeakAssist("Запис панорами")
+                handled = true
+            }
+            hasStrobe -> {
+                setTorchMode(TorchMode.STROBE)
+                onSpeakAssist("Стробоскоп увімкнено")
+                handled = true
+            }
+            hasTorch -> {
+                val next = if (torchMode == TorchMode.OFF) TorchMode.TORCH else TorchMode.OFF
+                setTorchMode(next)
+                onSpeakAssist(if (next == TorchMode.TORCH) "Ліхтарик увімкнено" else "Ліхтарик вимкнено")
+                handled = true
+            }
+            hasNight -> {
+                nightPref = NightModePref.NIGHT
+                evaluateNightMode(128, forceEval = true)
+                onSpeakAssist("Нічний червоний режим")
+                handled = true
+            }
+            hasDay -> {
+                nightPref = NightModePref.DAY
+                evaluateNightMode(128, forceEval = true)
+                onSpeakAssist("Денний режим")
+                handled = true
+            }
+            hasAuto -> {
+                chkAutoBw.isChecked = !chkAutoBw.isChecked
+                onSpeakAssist(if (chkAutoBw.isChecked) "Авто фото увімкнено" else "Авто фото вимкнено")
+                handled = true
+            }
+            keyword.isNotBlank() && norm.contains(keyword.lowercase()) -> {
+                onSpeakAssist("Слухаю")
+                handled = true
+            }
+        }
+        if (handled) {
+            onLogTrace("NativeVoiceAI", "command_executed", norm.take(64))
+        }
+        return handled
+    }
+
+    private fun ensureDirectBuffer(src: ByteBuffer, slot: Int): ByteBuffer {
+        if (src.isDirect) return src
+        val dup = src.duplicate()
+        dup.rewind()
+        val needed = dup.remaining()
+        val cached = when (slot) {
+            0 -> yFallback
+            1 -> uFallback
+            else -> vFallback
+        }
+        val direct: ByteBuffer = if (cached != null && cached.capacity() >= needed) {
+            cached
+        } else {
+            ByteBuffer.allocateDirect(needed).also {
+                when (slot) {
+                    0 -> yFallback = it
+                    1 -> uFallback = it
+                    else -> vFallback = it
+                }
+            }
+        }
+        direct.clear()
+        direct.put(dup)
+        direct.flip()
+        return direct
+    }
+
+    private val strobeRunnable = object : Runnable {
+        override fun run() {
+            if (!isActive || torchMode != TorchMode.STROBE) return
+            strobeStateOn = !strobeStateOn
+            try {
+                boundCamera?.cameraControl?.enableTorch(strobeStateOn)
+            } catch (_: Exception) {}
+            val halfPeriodMs = (500L / strobeHz.coerceIn(1, 20)).coerceAtLeast(25L)
+            strobeHandler.postDelayed(this, halfPeriodMs)
+        }
+    }
+
+    fun setTorchMode(mode: TorchMode) {
+        strobeHandler.removeCallbacks(strobeRunnable)
+        torchMode = mode
+        strobeStateOn = false
+        val cam = boundCamera
+        if (mode != TorchMode.OFF && cam != null && !cam.cameraInfo.hasFlashUnit()) {
+            torchMode = TorchMode.OFF
+            Toast.makeText(context, "Спалах на цій камері недоступний", Toast.LENGTH_SHORT).show()
+        }
+        when (torchMode) {
+            TorchMode.OFF -> {
+                try { cam?.cameraControl?.enableTorch(false) } catch (_: Exception) {}
+                btnTorch.text = "Ліхтар: OFF"
+                strobeRow.visibility = View.GONE
+            }
+            TorchMode.TORCH -> {
+                try { cam?.cameraControl?.enableTorch(true) } catch (_: Exception) {}
+                btnTorch.text = "Ліхтар: СВІТЛО"
+                strobeRow.visibility = View.GONE
+            }
+            TorchMode.STROBE -> {
+                btnTorch.text = "Ліхтар: СТРОБ"
+                strobeRow.visibility = View.VISIBLE
+                strobeHandler.post(strobeRunnable)
+            }
+        }
+        onLogTrace("NativeTorch", "mode_changed", torchMode.name)
+    }
+
+    fun updateAmbientLux(lux: Float) {
+        ambientLux = lux
+        if (nightPref == NightModePref.AUTO) {
+            evaluateNightMode(latestDetections.getOrElse(15) { 128 }, forceEval = false)
+        }
+    }
+
+    private fun evaluateNightMode(camMeanLuma: Int, forceEval: Boolean) {
+        val targetNight = when (nightPref) {
+            NightModePref.NIGHT -> true
+            NightModePref.DAY -> false
+            NightModePref.AUTO -> {
+                val luxDark = ambientLux < 12f
+                val luxBright = ambientLux > 28f
+                if (camMeanLuma < 45) lowLumaStreak++ else lowLumaStreak = 0
+                if (camMeanLuma > 75) highLumaStreak++ else highLumaStreak = 0
+                when {
+                    luxDark || lowLumaStreak >= 8 -> true
+                    luxBright && highLumaStreak >= 5 -> false
+                    luxBright && !isActive -> false
+                    else -> isNightRedActive
+                }
+            }
+        }
+        if (forceEval) {
+            btnNight.text = when (nightPref) {
+                NightModePref.AUTO -> if (targetNight) "Ніч: АВТО*" else "Ніч: АВТО"
+                NightModePref.NIGHT -> "НІЧ (ЧЕРВ)"
+                NightModePref.DAY -> "ДЕНЬ"
+            }
+        }
+        if (targetNight != isNightRedActive || forceEval) {
+            isNightRedActive = targetNight
+            applyNightPalette(targetNight)
+            onNightModeChanged(targetNight)
+        }
+    }
+
+    fun applyNightPalette(night: Boolean) {
+        rootView.post {
+            rootView.setBackgroundColor(Color.parseColor(if (night) "#090000" else "#020617"))
+            (topHud.background as? GradientDrawable)?.setColor(
+                if (night) Color.argb(215, 28, 0, 0) else Color.argb(185, 15, 23, 42)
+            )
+            (bottomPanel.background as? GradientDrawable)?.setColor(
+                if (night) Color.argb(225, 24, 0, 0) else Color.argb(205, 15, 23, 42)
+            )
+            tvTelemetry.setTextColor(Color.parseColor(if (night) "#ff4d4d" else "#38bdf8"))
+            tvPanoStatus.setTextColor(Color.parseColor(if (night) "#ff6b6b" else "#fbbf24"))
+            tvStrobeHz.setTextColor(Color.parseColor(if (night) "#ff6b6b" else "#fbbf24"))
+            btnNight.text = when (nightPref) {
+                NightModePref.AUTO -> if (night) "Ніч: АВТО*" else "Ніч: АВТО"
+                NightModePref.NIGHT -> "НІЧ (ЧЕРВ)"
+                NightModePref.DAY -> "ДЕНЬ"
+            }
+            canvasView.setNightRed(night)
+        }
+    }
+
+    fun setVisible(visible: Boolean) {
+        isActive = visible
+        rootView.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) {
+            startCameraIfPermitted()
+        } else {
+            stopCamera()
+        }
+    }
+
+    fun startCameraIfPermitted() {
+        if (!isActive) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            onRequestCameraPermission()
+            return
+        }
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            try {
+                val provider = future.get()
+                cameraProvider = provider
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                    .build()
+
+                analysis.setAnalyzer(cameraExecutor) { image ->
+                    processFrame(image)
+                }
+
+                provider.unbindAll()
+                boundCamera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+                onLogTrace("NativeCameraX", "camera_started", "YUV_420_888 -> C")
+            } catch (e: Exception) {
+                onLogTrace("NativeCameraX", "camera_error", e.message ?: "error")
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun stopCamera() {
+        setTorchMode(TorchMode.OFF)
+        boundCamera = null
+        try {
+            cameraProvider?.unbindAll()
+        } catch (_: Exception) {}
+    }
+
+    private fun processFrame(image: ImageProxy) {
+        try {
+            if (!isActive || image.planes.size < 3) return
+            val yPlane = image.planes[0]
+            val uPlane = image.planes[1]
+            val vPlane = image.planes[2]
+            val yBuf = ensureDirectBuffer(yPlane.buffer, 0)
+            val uBuf = ensureDirectBuffer(uPlane.buffer, 1)
+            val vBuf = ensureDirectBuffer(vPlane.buffer, 2)
+
+            var flags = 2 or 4 or 8 or 32 // Mosaic + Motion + Ocelli + LGMD
+            if (chkUv.isChecked) flags = flags or 1
+            if (chkLptcFfi.isChecked) flags = flags or 16
+            if (isNightRedActive) flags = flags or 64
+
+            val res = processYuvNative(
+                yBuf, uBuf, vBuf,
+                image.width, image.height,
+                yPlane.rowStride, uPlane.rowStride, uPlane.pixelStride,
+                image.imageInfo.rotationDegrees,
+                camBitmap,
+                flags
+            )
+            latestDetections = res
+
+            val imu = try { JSONObject(getImuJson()) } catch (_: Exception) { JSONObject() }
+            val yaw = imu.optDouble("yaw", 0.0).toFloat()
+            val pitch = imu.optDouble("pitch", 0.0).toFloat()
+            val roll = imu.optDouble("roll", 0.0).toFloat()
+            latestYaw = yaw
+            latestPitch = pitch
+            latestRoll = roll
+
+            if (panoRecording) {
+                val yawDiff = abs(((yaw - lastPanoYaw + 540f) % 360f) - 180f)
+                if (lastPanoYaw < -500f || yawDiff >= 2.5f) {
+                    val cov = panoCaptureNative(
+                        yBuf, uBuf, vBuf,
+                        image.width, image.height,
+                        yPlane.rowStride, uPlane.rowStride, uPlane.pixelStride,
+                        image.imageInfo.rotationDegrees,
+                        yaw, pitch
+                    )
+                    lastPanoYaw = yaw
+                    rootView.post {
+                        tvPanoStatus.text = "Запис 360° (C): $cov% • Az:${yaw.roundToInt()}°"
+                    }
+                }
+            }
+
+            val ffiHold = res[0] == 1
+            val stmdCnt = res[1]
+            val lgmdCnt = res[2]
+
+            if (chkVoiceTts.isChecked && lgmdCnt > 0) {
+                onSpeakAssist("Увага, швидке зближення попереду")
+            }
+            if (chkAutoBw.isChecked && (lgmdCnt > 0 || stmdCnt > 0)) {
+                val now = System.currentTimeMillis()
+                if (now - lastAutoBwMs > 3500L) {
+                    lastAutoBwMs = now
+                    val reason = if (lgmdCnt > 0) "LGMD" else "STMD"
+                    rootView.post { saveBwSnapshot(reason, stmdCnt, lgmdCnt) }
+                }
+            }
+
+            val meanLuma = res.getOrElse(15) { 128 }
+            rootView.post {
+                if (nightPref == NightModePref.AUTO) {
+                    evaluateNightMode(meanLuma, forceEval = false)
+                }
+                tvTelemetry.text = String.format(
+                    "C-CORE • G:%.2f A:%.1f M:%.0fµT | P:%.0f° | S:%d L:%d | %s",
+                    imu.optDouble("gyroMag", 0.0),
+                    imu.optDouble("accMag", 0.0),
+                    imu.optDouble("magNorm", 0.0),
+                    pitch, stmdCnt, lgmdCnt,
+                    if (!chkLptcFfi.isChecked) "FFI:OFF" else if (ffiHold) "FFI:HOLD" else "FFI:OK"
+                )
+                canvasView.invalidate()
+            }
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun saveBwSnapshot(reason: String, stmdCnt: Int, lgmdCnt: Int) {
+        val w = 640
+        val h = 400
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val grayPaint = Paint().apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(
+                android.graphics.ColorMatrix().apply { setSaturation(0f) }
+            )
+            isFilterBitmap = false
+        }
+        c.drawBitmap(camBitmap, null, Rect(0, 0, w, h), grayPaint)
+        val barPaint = Paint().apply { color = Color.argb(190, 0, 0, 0) }
+        c.drawRect(0f, (h - 26).toFloat(), w.toFloat(), h.toFloat(), barPaint)
+        val txtPaint = Paint().apply {
+            color = Color.WHITE
+            textSize = 15f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        c.drawText(
+            "MEGANEVRA BW C-CORE • $reason • S:$stmdCnt L:$lgmdCnt • P:${latestPitch.roundToInt()}°",
+            10f, (h - 8).toFloat(), txtPaint
+        )
+        onSavePngBitmap("meganevra_bw_c_${System.currentTimeMillis()}.png", out)
+    }
+
+    fun shutdown() {
+        stopCamera()
+        cameraExecutor.shutdown()
+    }
+
+    private inner class FovRenderView(ctx: Context) : View(ctx) {
+        fun setNightRed(night: Boolean) {
+            stmdPaint.color = Color.parseColor(if (night) "#ff6b6b" else "#fbbf24")
+            txtPaint.color = Color.parseColor(if (night) "#ff6b6b" else "#fbbf24")
+            lgmdPaint.color = Color.parseColor(if (night) "#ff1f1f" else "#f43f5e")
+            lgmdTxtPaint.color = Color.parseColor(if (night) "#ff1f1f" else "#f43f5e")
+            invalidate()
+        }
+        private val bmpPaint = Paint().apply { isFilterBitmap = false }
+        private val stmdPaint = Paint().apply {
+            color = Color.parseColor("#fbbf24")
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        private val lgmdPaint = Paint().apply {
+            color = Color.parseColor("#f43f5e")
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+        private val txtPaint = Paint().apply {
+            color = Color.parseColor("#fbbf24")
+            textSize = 26f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        private val lgmdTxtPaint = Paint().apply {
+            color = Color.parseColor("#f43f5e")
+            textSize = 26f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            isAntiAlias = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val dst = RectF(0f, 0f, width.toFloat(), height.toFloat())
+            canvas.drawBitmap(camBitmap, null, dst, bmpPaint)
+
+            val res = latestDetections
+            val cw = width / 12f
+            val ch = height / 8f
+            val stmdCount = res[1].coerceIn(0, 4)
+            for (k in 0 until stmdCount) {
+                val idx = res[3 + k * 2]
+                if (idx < 0) continue
+                val gx = idx % 12
+                val gy = idx / 12
+                val l = gx * cw + 4f
+                val t = gy * ch + 4f
+                canvas.drawRect(l, t, l + cw - 8f, t + ch - 8f, stmdPaint)
+                canvas.drawText("STMD#${k + 1}", l + 4f, (t - 6f).coerceAtLeast(24f), txtPaint)
+            }
+            val lgmdCount = res[2].coerceIn(0, 2)
+            for (k in 0 until lgmdCount) {
+                val idx = res[11 + k * 2]
+                if (idx < 0) continue
+                val gx = idx % 12
+                val gy = idx / 12
+                val l = gx * cw
+                val t = gy * ch
+                canvas.drawRect(l, t, l + cw, t + ch, lgmdPaint)
+                canvas.drawText("LGMD LOOM", l + 4f, (t + ch + 24f).coerceAtMost(height - 8f), lgmdTxtPaint)
+            }
+        }
+    }
+}
