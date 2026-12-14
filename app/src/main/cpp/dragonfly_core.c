@@ -21,8 +21,8 @@
 #define PANO_W 1440
 #define PANO_H 480
 #define PANO_PIX (PANO_W * PANO_H)
-#define PANO_FW 320
-#define PANO_FH 200
+#define PANO_FW 480
+#define PANO_FH 300
 
 enum {
     FLAG_USE_UV       = 1 << 0,
@@ -101,6 +101,7 @@ static uint8_t* g_cam_next_luma = g_cam_luma_buf_b;
 static int32_t g_cam_has_prev = 0;
 static float g_cam_prev_mean_luma = 128.0f;
 static CamLutCache g_cam_lut_cache = {0};
+static CamLutCache g_pano_lut_cache = {0};
 static pthread_mutex_t g_state_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static DetectorParams g_params = {
@@ -916,15 +917,39 @@ Java_com_meganevra_dragonfly_MainActivity_nativePanoCaptureYuvFrame(
         return 0;
     }
 
-    int xYOff[PANO_FW], xUvOff[PANO_FW], yYOff[PANO_FH], yUvOff[PANO_FH];
-    build_yuv_luts(srcW, srcH, yStride, uvStride, uvPixStride, rotDeg, PANO_FW, PANO_FH,
-                   xYOff, xUvOff, yYOff, yUvOff);
-
     pthread_mutex_lock(&g_pano_lock);
     if (!ensure_pano_buffers()) {
         pthread_mutex_unlock(&g_pano_lock);
         return 0;
     }
+
+    if (g_pano_lut_cache.outW != PANO_FW ||
+        g_pano_lut_cache.outH != PANO_FH ||
+        g_pano_lut_cache.srcW != srcW ||
+        g_pano_lut_cache.srcH != srcH ||
+        g_pano_lut_cache.yStride != yStride ||
+        g_pano_lut_cache.uvStride != uvStride ||
+        g_pano_lut_cache.uvPixStride != uvPixStride ||
+        g_pano_lut_cache.rotDeg != rotDeg) {
+        build_yuv_luts(srcW, srcH, yStride, uvStride, uvPixStride, rotDeg, PANO_FW, PANO_FH,
+                       g_pano_lut_cache.xYOff, g_pano_lut_cache.xUvOff,
+                       g_pano_lut_cache.yYOff, g_pano_lut_cache.yUvOff);
+        g_pano_lut_cache.outW = PANO_FW;
+        g_pano_lut_cache.outH = PANO_FH;
+        g_pano_lut_cache.lutW = PANO_FW;
+        g_pano_lut_cache.lutH = PANO_FH;
+        g_pano_lut_cache.srcW = srcW;
+        g_pano_lut_cache.srcH = srcH;
+        g_pano_lut_cache.yStride = yStride;
+        g_pano_lut_cache.uvStride = uvStride;
+        g_pano_lut_cache.uvPixStride = uvPixStride;
+        g_pano_lut_cache.rotDeg = rotDeg;
+    }
+
+    const int* RESTRICT xYOff = g_pano_lut_cache.xYOff;
+    const int* RESTRICT xUvOff = g_pano_lut_cache.xUvOff;
+    const int* RESTRICT yYOff = g_pano_lut_cache.yYOff;
+    const int* RESTRICT yUvOff = g_pano_lut_cache.yUvOff;
 
     uint8_t* RESTRICT fr = g_pano_tmp_r;
     uint8_t* RESTRICT fg = g_pano_tmp_g;
@@ -971,7 +996,9 @@ Java_com_meganevra_dragonfly_MainActivity_nativePanoCaptureYuvFrame(
             elevByPy[py] = 90.0f - ((float)py * invPanoH1) * 180.0f;
         }
 
-        for (int sdy = -4; sdy <= 4; sdy += 2) {
+        // Coarse pass: +-16 px horizontally (~+-4 deg), +-8 px vertically (~+-3 deg)
+        int coarseX = 0, coarseY = 0;
+        for (int sdy = -8; sdy <= 8; sdy += 4) {
             float sdyDeg = ((float)sdy / (float)PANO_H) * 180.0f;
             int syByPy[PANO_H];
             for (int py = 80; py < PANO_H - 80; py += 16) {
@@ -979,7 +1006,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativePanoCaptureYuvFrame(
                 syByPy[py] = (v < 0.0f || v > 1.0f) ? -1 : ((int)(v * (PANO_FH - 1)) * PANO_FW);
             }
 
-            for (int sdx = -8; sdx <= 8; sdx += 2) {
+            for (int sdx = -16; sdx <= 16; sdx += 4) {
                 float sad = 0.0f;
                 int overlap = 0;
                 for (int s = 0; s < sampleCount; s++) {
@@ -1008,53 +1035,142 @@ Java_com_meganevra_dragonfly_MainActivity_nativePanoCaptureYuvFrame(
                     float avgSad = sad / (float)overlap;
                     if (avgSad < bestSad) {
                         bestSad = avgSad;
-                        bestShiftX = sdx;
-                        bestShiftY = sdy;
+                        coarseX = sdx;
+                        coarseY = sdy;
                     }
                 }
             }
+        }
+
+        bestShiftX = coarseX;
+        bestShiftY = coarseY;
+
+        // Fine 1-pixel refinement around coarse optimum
+        if (bestSad < 120.0f) {
+            for (int sdy = coarseY - 2; sdy <= coarseY + 2; sdy += 1) {
+                float sdyDeg = ((float)sdy / (float)PANO_H) * 180.0f;
+                int syByPy[PANO_H];
+                for (int py = 80; py < PANO_H - 80; py += 16) {
+                    float v = 0.5f - ((elevByPy[py] - pitchDeg + sdyDeg) * (1.0f / 66.0f));
+                    syByPy[py] = (v < 0.0f || v > 1.0f) ? -1 : ((int)(v * (PANO_FH - 1)) * PANO_FW);
+                }
+
+                for (int sdx = coarseX - 2; sdx <= coarseX + 2; sdx += 1) {
+                    float sad = 0.0f;
+                    int overlap = 0;
+                    for (int s = 0; s < sampleCount; s++) {
+                        int px = basePxList[s] + sdx;
+                        if (px < 0) px += PANO_W; else if (px >= PANO_W) px -= PANO_W;
+                        int sx = sxList[s];
+
+                        for (int py = 80; py < PANO_H - 80; py += 16) {
+                            int syRow = syByPy[py];
+                            if (syRow < 0) continue;
+                            int pIdx = py * PANO_W + px;
+                            float pw = g_pano_w[pIdx];
+                            if (pw <= 0.05f) continue;
+                            int fIdx = syRow + sx;
+                            float invPw = 1.0f / pw;
+                            float pr = g_pano_r[pIdx] * invPw;
+                            float pg = g_pano_g[pIdx] * invPw;
+                            float pb = g_pano_b[pIdx] * invPw;
+                            sad += fabsf(pr - (float)fr[fIdx])
+                                 + fabsf(pg - (float)fg[fIdx])
+                                 + fabsf(pb - (float)fb[fIdx]);
+                            overlap++;
+                        }
+                    }
+                    if (overlap > 12) {
+                        float avgSad = sad / (float)overlap;
+                        if (avgSad < bestSad) {
+                            bestSad = avgSad;
+                            bestShiftX = sdx;
+                            bestShiftY = sdy;
+                        }
+                    }
+                }
+            }
+        }
+        if (bestSad > 85.0f) {
+            bestShiftX = 0;
+            bestShiftY = 0;
         }
     }
 
     int centerPx = wrap_pano_x(approxCenterPx + bestShiftX);
     float shiftYDeg = ((float)bestShiftY / (float)(PANO_H - 1)) * 180.0f;
 
-    int py_sy[PANO_H];
+    int py_sy0[PANO_H];
+    int py_sy1[PANO_H];
+    float py_fy[PANO_H];
     float py_vWeight[PANO_H];
     for (int py = 0; py < PANO_H; py++) {
         float elevDeg = 90.0f - ((float)py * invPanoH1) * 180.0f;
         float v = 0.5f - ((elevDeg - pitchDeg + shiftYDeg) * (1.0f / 66.0f));
         if (v < 0.0f || v > 1.0f) {
-            py_sy[py] = -1;
+            py_sy0[py] = -1;
+            py_sy1[py] = -1;
+            py_fy[py] = 0.0f;
             py_vWeight[py] = 0.0f;
         } else {
             float vFeather = sinf(3.1415926f * v);
             py_vWeight[py] = 0.2f + 0.8f * vFeather;
-            py_sy[py] = (int)(v * (PANO_FH - 1)) * PANO_FW;
+            float fyFull = v * (float)(PANO_FH - 1);
+            int y0 = (int)fyFull;
+            if (y0 >= PANO_FH - 1) y0 = PANO_FH - 1;
+            int y1 = (y0 + 1 < PANO_FH) ? (y0 + 1) : y0;
+            py_sy0[py] = y0 * PANO_FW;
+            py_sy1[py] = y1 * PANO_FW;
+            py_fy[py] = fyFull - (float)y0;
         }
     }
 
     for (int dx = -halfSpanPx; dx <= halfSpanPx; dx++) {
         int px = wrap_pano_x(centerPx + dx);
         float u = ((float)dx * invHalfSpan) * 0.5f + 0.5f;
-        int sx = (int)(u * (float)(PANO_FW - 1));
-        if (sx < 0) sx = 0; else if (sx >= PANO_FW) sx = PANO_FW - 1;
+        float fxFull = u * (float)(PANO_FW - 1);
+        if (fxFull < 0.0f) fxFull = 0.0f;
+        else if (fxFull > (float)(PANO_FW - 1)) fxFull = (float)(PANO_FW - 1);
+        int sx0 = (int)fxFull;
+        int sx1 = (sx0 + 1 < PANO_FW) ? (sx0 + 1) : sx0;
+        float fx = fxFull - (float)sx0;
+        float omfx = 1.0f - fx;
+
         float normDist = fabsf((float)dx) * invHalfSpan;
-        float wHoriz = powf(cosf(normDist * 1.5707963f), 2.5f) + 0.015f;
+        float c = cosf(normDist * 1.5707963f);
+        float c2 = c * c;
+        float wHoriz = c2 * c2 + 0.005f;
 
         int degIdx = (px * 360) / PANO_W;
         if (degIdx >= 0 && degIdx < 360) g_deg_covered[degIdx] = 1;
 
         for (int py = 0; py < PANO_H; py++) {
-            int syRow = py_sy[py];
-            if (syRow < 0) continue;
+            int sy0 = py_sy0[py];
+            if (sy0 < 0) continue;
+            int sy1 = py_sy1[py];
+            float fy = py_fy[py];
+            float omfy = 1.0f - fy;
+
+            float w00 = omfx * omfy;
+            float w10 = fx * omfy;
+            float w01 = omfx * fy;
+            float w11 = fx * fy;
+
+            int i00 = sy0 + sx0;
+            int i10 = sy0 + sx1;
+            int i01 = sy1 + sx0;
+            int i11 = sy1 + sx1;
+
+            float rVal = (float)fr[i00] * w00 + (float)fr[i10] * w10 + (float)fr[i01] * w01 + (float)fr[i11] * w11;
+            float gVal = (float)fg[i00] * w00 + (float)fg[i10] * w10 + (float)fg[i01] * w01 + (float)fg[i11] * w11;
+            float bVal = (float)fb[i00] * w00 + (float)fb[i10] * w10 + (float)fb[i01] * w01 + (float)fb[i11] * w11;
+
             float wVert = wHoriz * py_vWeight[py];
-            int fIdx = syRow + sx;
             int pIdx = py * PANO_W + px;
 
-            g_pano_r[pIdx] += (float)fr[fIdx] * wVert;
-            g_pano_g[pIdx] += (float)fg[fIdx] * wVert;
-            g_pano_b[pIdx] += (float)fb[fIdx] * wVert;
+            g_pano_r[pIdx] += rVal * wVert;
+            g_pano_g[pIdx] += gVal * wVert;
+            g_pano_b[pIdx] += bVal * wVert;
             g_pano_w[pIdx] += wVert;
         }
     }

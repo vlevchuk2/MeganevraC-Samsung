@@ -12,7 +12,11 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -27,6 +31,9 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
@@ -34,9 +41,11 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Stage 2 Native CameraX -> C Core (dragonfly_core.c) Live FOV & 360° Panorama Engine.
@@ -96,7 +105,11 @@ class NativeCameraPanoView(
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
-    private val strobeHandler = Handler(Looper.getMainLooper())
+    private val strobeThread = HandlerThread("MeganevraStrobe", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
+    private val strobeHandler = Handler(strobeThread.looper)
+    private val strobeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val torchInFlight = AtomicBoolean(false)
+    private var nextStrobeUptimeMs = 0L
     private var torchMode = TorchMode.OFF
     private var strobeHz = 4
     private var strobeStateOn = false
@@ -112,6 +125,8 @@ class NativeCameraPanoView(
     @Volatile
     private var panoConverting = false
     private var lastPanoYaw = -999f
+    @Volatile
+    private var lastPanoCaptureMs = 0L
     private var lastAutoBwMs = 0L
     private var yFallback: ByteBuffer? = null
     private var uFallback: ByteBuffer? = null
@@ -329,6 +344,8 @@ class NativeCameraPanoView(
             panoConverting = true
             btnPanoRec.text = "Запис 360°"
             btnPanoConvert.isEnabled = false
+            ivPanoPreview.setImageDrawable(null)
+            ivPanoPreview.visibility = View.GONE
             tvPanoStatus.text = "Зшивання 360° (C Core)..."
             thread(name = "MeganevraPanoAssemble") {
                 val stats = panoAssembleNative(panoBitmap, 1)
@@ -492,17 +509,36 @@ class NativeCameraPanoView(
     private val strobeRunnable = object : Runnable {
         override fun run() {
             if (!isActive || torchMode != TorchMode.STROBE) return
-            strobeStateOn = !strobeStateOn
-            try {
-                boundCamera?.cameraControl?.enableTorch(strobeStateOn)
-            } catch (_: Exception) {}
-            val halfPeriodMs = (500L / strobeHz.coerceIn(1, 20)).coerceAtLeast(25L)
-            strobeHandler.postDelayed(this, halfPeriodMs)
+            val hz = strobeHz.coerceIn(1, 20)
+            val halfPeriodMs = (500.0 / hz).roundToLong().coerceAtLeast(25L)
+            val now = SystemClock.uptimeMillis()
+            if (nextStrobeUptimeMs <= 0L || now - nextStrobeUptimeMs > halfPeriodMs * 2L) {
+                nextStrobeUptimeMs = now + halfPeriodMs
+            } else {
+                nextStrobeUptimeMs += halfPeriodMs
+            }
+            strobeHandler.postAtTime(this, nextStrobeUptimeMs)
+
+            if (torchInFlight.compareAndSet(false, true)) {
+                strobeStateOn = !strobeStateOn
+                try {
+                    val fut = boundCamera?.cameraControl?.enableTorch(strobeStateOn)
+                    if (fut != null) {
+                        fut.addListener({ torchInFlight.set(false) }, strobeExecutor)
+                    } else {
+                        torchInFlight.set(false)
+                    }
+                } catch (_: Exception) {
+                    torchInFlight.set(false)
+                }
+            }
         }
     }
 
     fun setTorchMode(mode: TorchMode) {
         strobeHandler.removeCallbacks(strobeRunnable)
+        nextStrobeUptimeMs = 0L
+        torchInFlight.set(false)
         torchMode = mode
         strobeStateOn = false
         val cam = boundCamera
@@ -610,7 +646,17 @@ class NativeCameraPanoView(
             try {
                 val provider = future.get()
                 cameraProvider = provider
+                val resSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(1280, 960),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                     .build()
@@ -669,9 +715,10 @@ class NativeCameraPanoView(
             latestPitch = pitch
             latestRoll = roll
 
-            if (panoRecording) {
+            if (panoRecording && !panoConverting) {
+                val nowPano = SystemClock.uptimeMillis()
                 val yawDiff = abs(((yaw - lastPanoYaw + 540f) % 360f) - 180f)
-                if (lastPanoYaw < -500f || yawDiff >= 2.5f) {
+                if (lastPanoYaw < -500f || (yawDiff >= 4.5f && nowPano - lastPanoCaptureMs >= 65L)) {
                     val cov = panoCaptureNative(
                         yBuf, uBuf, vBuf,
                         image.width, image.height,
@@ -680,6 +727,7 @@ class NativeCameraPanoView(
                         yaw, pitch
                     )
                     lastPanoYaw = yaw
+                    lastPanoCaptureMs = nowPano
                     rootView.post {
                         tvPanoStatus.text = "Запис 360° (C): $cov% • Az:${yaw.roundToInt()}°"
                     }
@@ -751,6 +799,9 @@ class NativeCameraPanoView(
 
     fun shutdown() {
         stopCamera()
+        strobeHandler.removeCallbacks(strobeRunnable)
+        strobeThread.quitSafely()
+        strobeExecutor.shutdown()
         cameraExecutor.shutdown()
     }
 

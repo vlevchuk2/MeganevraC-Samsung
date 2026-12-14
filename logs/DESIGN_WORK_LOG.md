@@ -138,3 +138,18 @@
   - Live FOV (1,000 frames): `148.65 ms` (`0.149 ms/frame`) — **2.64× faster** than `v2.5.1` (`393.04 ms`).
   - Pano 72-frame capture: `54.63 ms` (`0.759 ms/frame`) — **1.53× faster** than `v2.5.1` (`83.43 ms`).
   - Passed 3,500+ randomized/adversarial ASan + UBSan fuzzer iterations and all STMD/LGMD/Night-Red/Pano functional assertions with zero `-Wall -Wextra` warnings.
+
+## 13. Stroboscope >15 Hz Cadence & Native Panorama Quality/Freeze Fixes (`v2.5.4`)
+- **Stroboscope Timing & Camera2 Backpressure (`NativeCameraPanoView.kt`):**
+  - Moved stroboscope scheduling off `Looper.getMainLooper()` onto a dedicated high-priority `HandlerThread("MeganevraStrobe", THREAD_PRIORITY_URGENT_DISPLAY)`.
+  - Replaced drifting `postDelayed` + integer truncation with fixed-cadence `postAtTime(uptimeMillis)` and `round(500.0 / hz)` (`1–20 Hz`).
+  - Added an `AtomicBoolean` `torchInFlight` guard attached to `enableTorch().addListener(...)` on a dedicated `strobeExecutor` so Camera2 torch requests never pile up or stall above ~15 Hz.
+- **Native Panorama Quality & Anti-Freeze (`NativeCameraPanoView.kt` + `dragonfly_core.c`):**
+  - Configured CameraX `ImageAnalysis` with `ResolutionSelector` targeting `1280×960` (4:3) and upgraded internal C capture buffer `PANO_FW × PANO_FH` from `320×200` to `480×300` with cached `g_pano_lut_cache`.
+  - Replaced nearest-neighbor splatting with **bilinear RGB interpolation** and sharper `cos^4` horizontal blending weights (`c^4 + 0.005f`) to eliminate multi-frame ghosting.
+  - Added coarse-to-fine 2D SAD alignment (`±16 px` coarse, `±2 px` 1-px refinement, with `bestSad > 85.0f` fallback).
+  - Prevented native freezes by throttling pano captures (`yawDiff >= 4.5f` and `>= 65 ms` interval), skipping captures while `panoConverting == true`, and clearing `ivPanoPreview` before locking `panoBitmap` in `MeganevraPanoAssemble`.
+- **Sandbox Verification:**
+  - Live FOV (1,000 frames): `145.69 ms` (`0.146 ms/frame`).
+  - Pano 72-frame capture (`480×300` + bilinear + coarse-to-fine SAD): `68.72 ms` (`0.954 ms/frame`); Assemble `1440×480`: `13.84 ms`.
+  - Passed 3,500+ ASan + UBSan fuzzer iterations and all STMD/LGMD/Pano functional assertions.
