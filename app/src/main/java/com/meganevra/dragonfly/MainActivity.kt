@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val MAX_MOTION_CELL_HITS = 36_000
         private const val MAX_UI_EVENTS = 500
         private const val MAX_DEBUG_TRACE = 500
-        private const val APP_VERSION = "2.5.9"
+        private const val APP_VERSION = "2.6.0"
     }
 
     private lateinit var webView: WebView
@@ -76,6 +76,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var linAccValues = floatArrayOf(0f, 0f, 0f)
     private var rotVectorValues = floatArrayOf(0f, 0f, 0f, 1f)
     private var imuOrientationDeg = floatArrayOf(0f, 0f, 0f) // yaw, pitch, roll
+    private var gravityEst = floatArrayOf(0f, 0f, 0f)
+    private var hasGravityEst = false
     private var gyroCount = 0
     private var magCount = 0
     private var accCount = 0
@@ -320,6 +322,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 nativeHwLogger.setVisible(false)
                 nativeCameraPanoView.setVisible(false)
                 nativeTuningView.setVisible(false)
+                webView.onResume()
+                if (isTrustedOriginLoaded) {
+                    webView.evaluateJavascript("window.__meganevraPaused = false;", null)
+                }
                 webView.visibility = View.VISIBLE
                 if (webView.url == null) webView.loadUrl("${TRUSTED_PREFIX}dragonfly_fov_3d.html")
             }
@@ -328,10 +334,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val wasWebVisible = webView.visibility == View.VISIBLE
             if (isTrustedOriginLoaded) {
                 webView.evaluateJavascript(
-                    "(function(){try{if(window.camStream){window.camStream.getTracks().forEach(function(t){t.stop();});window.camStream=null;}document.querySelectorAll('video').forEach(function(v){if(v.srcObject){v.srcObject.getTracks().forEach(function(t){t.stop();});v.srcObject=null;}});}catch(e){}})();",
+                    "(function(){try{window.__meganevraPaused=true;if(window.__meganevraStopHtmlCamera){window.__meganevraStopHtmlCamera();}if(window.camStream){window.camStream.getTracks().forEach(function(t){t.stop();});window.camStream=null;}document.querySelectorAll('video').forEach(function(v){if(v.srcObject){v.srcObject.getTracks().forEach(function(t){t.stop();});v.srcObject=null;}});}catch(e){}})();",
                     null
                 )
             }
+            webView.onPause()
             return wasWebVisible
         }
         val btnCamPano = Button(this).apply {
@@ -741,6 +748,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private external fun nativeUpdateMag(mx: Float, my: Float, mz: Float, tsMs: Long)
     private external fun nativeUpdateLinAcc(ax: Float, ay: Float, az: Float, tsMs: Long)
     private external fun nativeUpdateRotVec(x: Float, y: Float, z: Float, w: Float, tsMs: Long)
+    private external fun nativeUpdateAccPitchRoll(pitchDeg: Float, rollDeg: Float, tsMs: Long)
     private external fun nativeGetImuJson(): String
     private external fun nativeProcessMotionGrid(cellHits96: IntArray, useLptcFfi: Int, useLgmd: Int): IntArray
     private external fun nativeResetMotionGrid()
@@ -780,10 +788,36 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
                     linAccValues = event.values.clone()
                 } else {
-                    // Fallback high-pass estimate when linear acceleration is unavailable
-                    linAccValues[0] = event.values[0] * 0.25f
-                    linAccValues[1] = event.values[1] * 0.25f
-                    linAccValues[2] = (event.values[2] - 9.81f) * 0.25f
+                    val ax = event.values[0]
+                    val ay = event.values[1]
+                    val az = event.values[2]
+                    if (!hasGravityEst) {
+                        gravityEst[0] = ax
+                        gravityEst[1] = ay
+                        gravityEst[2] = az
+                        hasGravityEst = true
+                    } else {
+                        gravityEst[0] = 0.85f * gravityEst[0] + 0.15f * ax
+                        gravityEst[1] = 0.85f * gravityEst[1] + 0.15f * ay
+                        gravityEst[2] = 0.85f * gravityEst[2] + 0.15f * az
+                    }
+                    linAccValues[0] = ax - gravityEst[0]
+                    linAccValues[1] = ay - gravityEst[1]
+                    linAccValues[2] = az - gravityEst[2]
+                    if (rotCount == 0) {
+                        val gx = gravityEst[0].toDouble()
+                        val gy = gravityEst[1].toDouble()
+                        val gz = gravityEst[2].toDouble()
+                        val gNorm = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz)
+                        if (gNorm > 1.0) {
+                            val horiz = kotlin.math.sqrt(gx * gx + gz * gz)
+                            val pitchDeg = Math.toDegrees(kotlin.math.atan2(-gy, horiz)).toFloat().coerceIn(-85f, 85f)
+                            val rollDeg = Math.toDegrees(kotlin.math.atan2(-gx, gz)).toFloat().coerceIn(-85f, 85f)
+                            imuOrientationDeg[1] = pitchDeg
+                            imuOrientationDeg[2] = rollDeg
+                            nativeUpdateAccPitchRoll(pitchDeg, rollDeg, lastImuTsMs)
+                        }
+                    }
                 }
                 accCount++
                 nativeUpdateLinAcc(linAccValues[0], linAccValues[1], linAccValues[2], lastImuTsMs)
