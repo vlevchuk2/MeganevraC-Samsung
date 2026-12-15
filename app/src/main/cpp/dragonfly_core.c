@@ -1083,6 +1083,10 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
     bool modLgmdBiophys = (modMask & MOD_LGMD_BIOPHYS) != 0;
     int32_t cellHits[GRID_MAX_SIZE] = {0};
     int32_t cellSamples[GRID_MAX_SIZE] = {0};
+    int64_t lumaSum = 0;
+    int32_t lumaSamples = 0;
+    float diffThresh = paramsSnap.lumaDiffThresh;
+    float invDiffThresh = 1.0f / (diffThresh > 1.0f ? diffThresh : 1.0f);
 
 
     // Dedicated 240x150 motion pass directly from camera Y plane (preview-resolution independent)
@@ -1155,10 +1159,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
     int step = useMosaic ? vCfgSnap.mosaicStep : 1;
     if (step < 1) step = 1;
     if (step > 6) step = 6;
-    int64_t lumaSum = 0;
-    int32_t lumaSamples = 0;
-    float diffThresh = paramsSnap.lumaDiffThresh;
-    float invDiffThresh = 1.0f / (diffThresh > 1.0f ? diffThresh : 1.0f);
+
     float invFeatherPx = 1.0f / (paramsSnap.uvFeatherPx > 1.0f ? paramsSnap.uvFeatherPx : 1.0f);
     float halfOutW = (float)outW * 0.5f;
 
@@ -1179,7 +1180,6 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
         float rowCosR = ((float)cy - horizonY) * cosR;
         int gy = (cy * gridRows) / outH;
         if (gy >= gridRows) gy = gridRows - 1;
-        int gyBase = gy * gridCols;
         int my = (cy * CAM_H) / lutH;
         if (my >= CAM_H) my = CAM_H - 1;
         int cyRowBase = my * CAM_W;
