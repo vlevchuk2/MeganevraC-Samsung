@@ -520,6 +520,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val parsed = csv.split(',').mapNotNull { it.toFloatOrNull() }
             if (parsed.size == 12) nativeSetDetectorParams(parsed.toFloatArray())
         }
+        prefs.getString("video_cfg_v1", null)?.let { csv ->
+            val parsed = csv.split(',').mapNotNull { it.toFloatOrNull() }
+            if (parsed.size == 8) {
+                val arr = parsed.toFloatArray()
+                nativeSetVideoConfig(arr)
+                nativeCameraPanoView.applyVideoConfig(arr)
+            }
+        }
         nativeTuningView = NativeTuningView(
             context = this,
             getParamsNative = { nativeGetDetectorParams() },
@@ -527,6 +535,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             onPersistParams = { arr ->
                 prefs.edit().putString("detector_params_v1", arr.joinToString(",")).apply()
             },
+            getVideoConfigNative = { nativeGetVideoConfig() },
+            setVideoConfigNative = { arr -> nativeSetVideoConfig(arr) },
+            onPersistVideoConfig = { arr ->
+                prefs.edit().putString("video_cfg_v1", arr.joinToString(",")).apply()
+            },
+            onVideoConfigApplied = { arr -> nativeCameraPanoView.applyVideoConfig(arr) },
             getVoiceKeyword = { getSavedVoiceKeyword() },
             setVoiceKeyword = { kw ->
                 val clean = OfflineSecurityPolicy.sanitizePromptOrText(kw, 48).lowercase().ifBlank { "бабка" }
@@ -720,6 +734,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private external fun nativePanoAssembleAndConvert(outBitmap: Bitmap, applyDragonfly: Int): IntArray
     private external fun nativeSetDetectorParams(params12: FloatArray)
     private external fun nativeGetDetectorParams(): FloatArray
+    private external fun nativeSetVideoConfig(cfg8: FloatArray)
+    private external fun nativeGetVideoConfig(): FloatArray
 
     override fun onSensorChanged(event: SensorEvent) {
         lastImuTsMs = System.currentTimeMillis()

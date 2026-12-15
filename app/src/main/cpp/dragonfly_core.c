@@ -16,7 +16,7 @@
 
 #define CAM_W 240
 #define CAM_H 150
-#define MAX_LUT_DIM 512
+#define MAX_LUT_DIM 800
 
 #define PANO_W 1440
 #define PANO_H 480
@@ -74,6 +74,17 @@ typedef struct {
 } DetectorParams;
 
 typedef struct {
+    int32_t resPreset;     // 0=240x150, 1=360x640, 2=480x800
+    int32_t mosaicStep;    // 1=crisp, 2..6=ommatidia block
+    float gridAlpha;       // 0.0..1.0 legacy ommatidia grid lines
+    float dorsalTint;      // 0.0..1.0 legacy dorsal/ventral spectral tint
+    float sharpenAmt;      // 0.0..1.5 legacy 5-tap unsharp mask
+    float lumaGain;        // 0.5..2.0 brightness multiplier
+    float contrast;        // 0.5..2.0 tone contrast around 128
+    int32_t ocelliHorizon; // 0=OFF, 1=ON dashed horizon & reticle
+} VideoConfig;
+
+typedef struct {
     int outW;
     int outH;
     int lutW;
@@ -117,6 +128,17 @@ static DetectorParams g_params = {
     0.25f, // gyroFfiThresh
     1.05f, // accFfiThresh
     16.0f  // uvFeatherPx
+};
+
+static VideoConfig g_video_cfg = {
+    1,     // resPreset (360x640 crisp portrait)
+    1,     // mosaicStep (1 = full pixel detail)
+    0.22f, // gridAlpha
+    0.55f, // dorsalTint
+    0.45f, // sharpenAmt
+    1.05f, // lumaGain
+    1.08f, // contrast
+    1      // ocelliHorizon
 };
 
 // Native 360 Panorama Accumulators (allocated lazily)
@@ -576,6 +598,144 @@ Java_com_meganevra_dragonfly_MainActivity_nativeGetDetectorParams(JNIEnv* env, j
     return res;
 }
 
+static inline void apply_legacy_tone_and_sharpen(
+        float* r, float* g, float* b,
+        float yC, float yAvg4,
+        float lumaGain, float contrast, float sharpenAmt) {
+    float detail = (yC - yAvg4) * sharpenAmt;
+    float rr = (*r + detail) * lumaGain;
+    float gg = (*g + detail) * lumaGain;
+    float bb = (*b + detail) * lumaGain;
+    if (fabsf(contrast - 1.0f) > 0.01f) {
+        rr = (rr - 128.0f) * contrast + 128.0f;
+        gg = (gg - 128.0f) * contrast + 128.0f;
+        bb = (bb - 128.0f) * contrast + 128.0f;
+    }
+    *r = clampf(rr, 0.0f, 255.0f);
+    *g = clampf(gg, 0.0f, 255.0f);
+    *b = clampf(bb, 0.0f, 255.0f);
+}
+
+static inline void apply_legacy_spectral_tint(
+        float r, float g, float b,
+        float dorsalW, float dorsalTint, int useUv,
+        float* RESTRICT nr, float* RESTRICT ng, float* RESTRICT nb) {
+    if (dorsalTint <= 0.01f) {
+        *nr = r;
+        *ng = g;
+        *nb = b;
+        return;
+    }
+    float sr, sg, sb;
+    apply_dragonfly_spectral(r, g, b, dorsalW, useUv, &sr, &sg, &sb);
+    float t = clampf(dorsalTint, 0.0f, 1.0f);
+    float it = 1.0f - t;
+    *nr = sr * t + r * it;
+    *ng = sg * t + g * it;
+    *nb = sb * t + b * it;
+}
+
+static void apply_ommatidia_grid_rgba(
+        uint32_t* argb, int stridePx, int outW, int outH, int step, float gridAlpha) {
+    if (gridAlpha <= 0.02f) return;
+    int cell = (step >= 3) ? step : 16;
+    float keep = 1.0f - clampf(gridAlpha, 0.0f, 0.85f);
+    for (int y = 0; y < outH; y++) {
+        bool isRowLine = (y % cell) == 0;
+        uint32_t* row = argb + y * stridePx;
+        if (isRowLine) {
+            for (int x = 0; x < outW; x++) {
+                uint32_t c = row[x];
+                uint32_t r = (uint32_t)(((c) & 0xFFu) * keep);
+                uint32_t g = (uint32_t)(((c >> 8) & 0xFFu) * keep);
+                uint32_t b = (uint32_t)(((c >> 16) & 0xFFu) * keep);
+                row[x] = 0xFF000000u | (b << 16) | (g << 8) | r;
+            }
+        } else {
+            for (int x = 0; x < outW; x += cell) {
+                uint32_t c = row[x];
+                uint32_t r = (uint32_t)(((c) & 0xFFu) * keep);
+                uint32_t g = (uint32_t)(((c >> 8) & 0xFFu) * keep);
+                uint32_t b = (uint32_t)(((c >> 16) & 0xFFu) * keep);
+                row[x] = 0xFF000000u | (b << 16) | (g << 8) | r;
+            }
+        }
+    }
+}
+
+static void draw_ocelli_horizon_rgba(
+        uint32_t* argb, int stridePx, int outW, int outH,
+        float horizonY, float sinR, float cosR, bool nightRed) {
+    uint32_t lineCol = nightRed ? 0xFF4444FFu : 0xFFF8BD38u; // ABGR: #38bdf8 cyan or red
+    float halfW = (float)outW * 0.5f;
+    float tanR = (fabsf(cosR) > 0.1f) ? (sinR / cosR) : 0.0f;
+    for (int x = 0; x < outW; x++) {
+        if (((x / 10) & 1) == 1) continue; // dashed line
+        int y = (int)lroundf(horizonY + ((float)x - halfW) * tanR);
+        if (y >= 1 && y < outH - 1) {
+            argb[y * stridePx + x] = lineCol;
+            argb[(y + 1) * stridePx + x] = lineCol;
+        }
+    }
+    int cx = outW / 2;
+    int cy = (int)lroundf(horizonY);
+    if (cy >= 8 && cy < outH - 8 && cx >= 8 && cx < outW - 8) {
+        for (int a = 0; a < 24; a++) {
+            float ang = (float)a * (6.2831853f / 24.0f);
+            int px = cx + (int)lroundf(cosf(ang) * 7.0f);
+            int py = cy + (int)lroundf(sinf(ang) * 7.0f);
+            if (px >= 0 && px < outW && py >= 0 && py < outH) {
+                argb[py * stridePx + px] = lineCol;
+            }
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeSetVideoConfig(
+        JNIEnv* env, jobject thiz, jfloatArray cfg8) {
+    (void)thiz;
+    if (!cfg8 || (*env)->GetArrayLength(env, cfg8) < 8) return;
+    jfloat buf[8];
+    (*env)->GetFloatArrayRegion(env, cfg8, 0, 8, buf);
+
+    VideoConfig next;
+    next.resPreset = (int32_t)clampf(buf[0], 0.0f, 2.0f);
+    next.mosaicStep = (int32_t)clampf(buf[1], 1.0f, 6.0f);
+    next.gridAlpha = clampf(buf[2], 0.0f, 1.0f);
+    next.dorsalTint = clampf(buf[3], 0.0f, 1.0f);
+    next.sharpenAmt = clampf(buf[4], 0.0f, 1.5f);
+    next.lumaGain = clampf(buf[5], 0.5f, 2.0f);
+    next.contrast = clampf(buf[6], 0.5f, 2.0f);
+    next.ocelliHorizon = (int32_t)clampf(buf[7], 0.0f, 1.0f);
+
+    pthread_mutex_lock(&g_state_lock);
+    g_video_cfg = next;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeGetVideoConfig(JNIEnv* env, jobject thiz) {
+    (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    VideoConfig snap = g_video_cfg;
+    pthread_mutex_unlock(&g_state_lock);
+
+    jfloat buf[8] = {
+        (float)snap.resPreset,
+        (float)snap.mosaicStep,
+        snap.gridAlpha,
+        snap.dorsalTint,
+        snap.sharpenAmt,
+        snap.lumaGain,
+        snap.contrast,
+        (float)snap.ocelliHorizon
+    };
+    jfloatArray res = (*env)->NewFloatArray(env, 8);
+    if (res) (*env)->SetFloatArrayRegion(env, res, 0, 8, buf);
+    return res;
+}
+
 static inline void build_yuv_luts(
         int srcW, int srcH, int yStride, int uvStride, int uvPixStride,
         int rotDeg, int outW, int outH,
@@ -721,6 +881,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
     pthread_mutex_lock(&g_state_lock);
     ImuState imuSnap = g_imu;
     DetectorParams paramsSnap = g_params;
+    VideoConfig vCfgSnap = g_video_cfg;
     float prevMean = g_cam_prev_mean_luma;
     int hasPrev = g_cam_has_prev;
     const uint8_t* RESTRICT prevLumaPtr = g_cam_prev_luma;
@@ -737,7 +898,9 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
         : ((float)outH * 0.5f);
 
     int32_t cellHits[GRID_SIZE] = {0};
-    int step = useMosaic ? 3 : 1;
+    int step = useMosaic ? vCfgSnap.mosaicStep : 1;
+    if (step < 1) step = 1;
+    if (step > 6) step = 6;
     int64_t lumaSum = 0;
     int32_t lumaSamples = 0;
     float diffThresh = paramsSnap.lumaDiffThresh;
@@ -762,7 +925,9 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
         int gy = (cy * GRID_ROWS) / outH;
         if (gy >= GRID_ROWS) gy = GRID_ROWS - 1;
         int gyBase = gy * GRID_COLS;
-        int cyRowBase = cy * CAM_W;
+        int my = (cy * CAM_H) / lutH;
+        if (my >= CAM_H) my = CAM_H - 1;
+        int cyRowBase = my * CAM_W;
 
         int ym1 = cy > 0 ? cy - 1 : 0;
         int yp1 = cy + 1 < lutH ? cy + 1 : lutH - 1;
@@ -775,7 +940,8 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
             if (cx >= lutW) cx = lutW - 1;
 
             float rAvg, gAvg, bAvg, yAvg;
-            if (useMosaic) {
+            float yNeighborhoodAvg = 0.0f;
+            if (step > 1) {
                 int xm1 = colXmArr[cx];
                 int xp1 = colXpArr[cx];
                 int colXc = xYOff[cx], colUVc = xUvOff[cx];
@@ -792,6 +958,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                 const int rUVs[4] = {rowUVm, rowUVm, rowUVp, rowUVp};
                 const int cXs[4] = {colXm, colXp, colXm, colXp};
                 const int cUVs[4] = {colUVm, colUVp, colUVm, colUVp};
+                int32_t yNbrSum = 0;
                 for (int t = 0; t < 4; t++) {
                     uint8_t yt = yPtr[rYs[t] + cXs[t]];
                     int uvt = rUVs[t] + cUVs[t];
@@ -800,17 +967,33 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                     gSum += sg * 3;
                     bSum += sb * 3;
                     ySum += (int32_t)yt * 3;
+                    yNbrSum += (int32_t)yt;
                 }
                 rAvg = (float)rSum * 0.05f;
                 gAvg = (float)gSum * 0.05f;
                 bAvg = (float)bSum * 0.05f;
                 yAvg = (float)ySum * 0.05f;
+                yNeighborhoodAvg = (float)yNbrSum * 0.25f;
             } else {
-                uint8_t yc = yPtr[rowYc + xYOff[cx]];
+                int colXc = xYOff[cx];
+                uint8_t yc = yPtr[rowYc + colXc];
                 int uvc = rowUVc + xUvOff[cx];
                 int32_t sr, sg, sb;
                 yuv_to_rgb_q10(yc, (int)uPtr[uvc] - 128, (int)vPtr[uvc] - 128, &sr, &sg, &sb);
                 rAvg = (float)sr; gAvg = (float)sg; bAvg = (float)sb; yAvg = (float)yc;
+                if (vCfgSnap.sharpenAmt > 0.02f) {
+                    int colXm = xYOff[colXmArr[cx]], colXp = xYOff[colXpArr[cx]];
+                    float yNbr = (float)yPtr[rowYm + colXc] + (float)yPtr[rowYp + colXc] +
+                                 (float)yPtr[rowYc + colXm] + (float)yPtr[rowYc + colXp];
+                    yNeighborhoodAvg = yNbr * 0.25f;
+                } else {
+                    yNeighborhoodAvg = yAvg;
+                }
+            }
+
+            if (vCfgSnap.sharpenAmt > 0.02f || fabsf(vCfgSnap.lumaGain - 1.0f) > 0.01f || fabsf(vCfgSnap.contrast - 1.0f) > 0.01f) {
+                apply_legacy_tone_and_sharpen(&rAvg, &gAvg, &bAvg, yAvg, yNeighborhoodAvg,
+                                              vCfgSnap.lumaGain, vCfgSnap.contrast, vCfgSnap.sharpenAmt);
             }
 
             uint8_t luma = clamp_u8(yAvg);
@@ -819,10 +1002,12 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                 : 0.0f;
 
             float nr, ng, nb;
-            apply_dragonfly_spectral(rAvg, gAvg, bAvg, dorsalW, useUv, &nr, &ng, &nb);
+            apply_legacy_spectral_tint(rAvg, gAvg, bAvg, dorsalW, vCfgSnap.dorsalTint, useUv, &nr, &ng, &nb);
 
-            if (useMotion && cx < CAM_W && cy < CAM_H) {
-                int pIdx = cyRowBase + cx;
+            if (useMotion) {
+                int mx = (cx * CAM_W) / lutW;
+                if (mx >= CAM_W) mx = CAM_W - 1;
+                int pIdx = cyRowBase + mx;
                 lumaSum += (int64_t)luma;
                 lumaSamples++;
                 if (hasPrev) {
@@ -859,6 +1044,13 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                 }
             }
         }
+    }
+
+    if (vCfgSnap.gridAlpha > 0.02f) {
+        apply_ommatidia_grid_rgba(argb, stridePx, outW, outH, step, vCfgSnap.gridAlpha);
+    }
+    if (vCfgSnap.ocelliHorizon && useOcelli) {
+        draw_ocelli_horizon_rgba(argb, stridePx, outW, outH, horizonY, sinR, cosR, useNightRed);
     }
 
     AndroidBitmap_unlockPixels(env, outBitmap);

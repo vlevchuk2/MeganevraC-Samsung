@@ -1,4 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Meganevra Dragonfly 2.0.1</string>
+    <string name="app_name">Meganevra Dragonfly</string>
+
+    <!-- Tuning Subtabs -->
+    <string name="tuning_tab_core">STMD / LGMD / FFI</string>
+    <string name="tuning_tab_video">Відео / Сітка / Legacy</string>
+    <string name="tuning_title_core">Тюнінг STMD / LGMD / УФ (C Core)</string>
+    <string name="tuning_title_video">Fine-Tune Відео &amp; Legacy Оптика</string>
+    <string name="tuning_subtitle">Зміни миттєво застосовуються в dragonfly_core.c без перезапуску камери.</string>
+    <string name="tuning_btn_reset">Скинути</string>
+    <string name="tuning_hint_keyword">Ключове слово (бабка)</string>
+    <string name="tuning_btn_save_keyword">Зберегти слово</string>
+    <string name="tuning_toast_keyword">Ключове слово: %1$s</string>
+    <string name="tuning_btn_debug">Debug Лог</string>
+
+    <!-- Core Detector Params (0..11) -->
+    <string name="param_luma_diff">Поріг різниці Y (Luma Diff)</string>
+    <string name="param_stmd_hits">STMD Мін. оматидіїв (Hits)</string>
+    <string name="param_stmd_score_norm">STMD Мін. бал (Normal)</string>
+    <string name="param_stmd_score_ffi">STMD Мін. бал (FFI:HOLD)</string>
+    <string name="param_lgmd_omm_norm">LGMD Мін. оматидіїв (Normal)</string>
+    <string name="param_lgmd_growth_norm">LGMD Мін. ріст (Normal)</string>
+    <string name="param_lgmd_omm_ffi">LGMD Мін. оматидіїв (FFI:HOLD)</string>
+    <string name="param_lgmd_growth_ffi">LGMD Мін. ріст (FFI:HOLD)</string>
+    <string name="param_lgmd_streak">LGMD Підтвердження (кадрів)</string>
+    <string name="param_ffi_gyro">FFI Поріг Гіроскопа</string>
+    <string name="param_ffi_acc">FFI Поріг Акселерометра</string>
+    <string name="param_uv_feather">Згладжування горизонту УФ</string>
+
+    <!-- Units -->
+    <string name="unit_luma">luma</string>
+    <string name="unit_omm">omm</string>
+    <string name="unit_pts">pts</string>
+    <string name="unit_plus_omm">+omm</string>
+    <string name="unit_frames">frames</string>
+    <string name="unit_rad_s">rad/s</string>
+    <string name="unit_ms2">m/s²</string>
+    <string name="unit_px">px</string>
+    <string name="unit_pct">%</string>
+    <string name="unit_x">x</string>
+    <string name="unit_preset">mode</string>
+    <string name="unit_flag">on/off</string>
+
+    <!-- Fine-Tune Video & Legacy Optics Presets -->
+    <string name="video_preset_legacy_crisp">Legacy Чіткий</string>
+    <string name="video_preset_mosaic">Мозаїка Бабки</string>
+    <string name="video_preset_raw_hd">Raw HD</string>
+
+    <!-- Fine-Tune Video Params (0..7) -->
+    <string name="vparam_res_preset">Роздільність (0:240p 1:360x640 2:480x800)</string>
+    <string name="vparam_mosaic_step">Крок мозаїки (1=макс чіткість)</string>
+    <string name="vparam_grid_alpha">Сітка оматидіїв (Legacy Grid)</string>
+    <string name="vparam_dorsal_tint">Спектральний тонер (Дорсальний УФ)</string>
+    <string name="vparam_sharpen">Чіткість контурів (Legacy Sharpen)</string>
+    <string name="vparam_luma_gain">Підсилення яскравості (Luma Gain)</string>
+    <string name="vparam_contrast">Контраст (Legacy Curve)</string>
+    <string name="vparam_ocelli_horizon">Лінія горизонту Оцелі (0=OFF 1=ON)</string>
 </resources>

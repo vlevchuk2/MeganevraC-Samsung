@@ -104,7 +104,9 @@ class NativeCameraPanoView(
     private val chkLptcFfi: CheckBox
     private val chkUv: CheckBox
 
-    private val camBitmap = Bitmap.createBitmap(240, 150, Bitmap.Config.ARGB_8888)
+    private val camBitmapLock = Any()
+    @Volatile
+    private var camBitmap = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
     private val panoBitmap = Bitmap.createBitmap(1440, 480, Bitmap.Config.ARGB_8888)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     enum class TorchMode { OFF, TORCH, STROBE }
@@ -663,6 +665,23 @@ class NativeCameraPanoView(
         }
     }
 
+    fun applyVideoConfig(cfg8: FloatArray) {
+        if (cfg8.size < 2) return
+        val preset = cfg8[0].roundToInt().coerceIn(0, 2)
+        val step = cfg8[1].roundToInt().coerceIn(1, 6)
+        val (tw, th) = when (preset) {
+            0 -> 240 to 150
+            2 -> 480 to 800
+            else -> 360 to 640
+        }
+        synchronized(camBitmapLock) {
+            if (camBitmap.width != tw || camBitmap.height != th) {
+                camBitmap = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+            }
+        }
+        canvasView.setBilinearFilter(step == 1)
+    }
+
     fun setVisible(visible: Boolean) {
         isActive = visible
         rootView.visibility = if (visible) View.VISIBLE else View.GONE
@@ -761,14 +780,16 @@ class NativeCameraPanoView(
             if (chkLptcFfi.isChecked) flags = flags or 16
             if (isNightRedActive) flags = flags or 64
 
-            val res = processYuvNative(
-                yBuf, uBuf, vBuf,
-                image.width, image.height,
-                yPlane.rowStride, uPlane.rowStride, uPlane.pixelStride,
-                image.imageInfo.rotationDegrees,
-                camBitmap,
-                flags
-            )
+            val res = synchronized(camBitmapLock) {
+                processYuvNative(
+                    yBuf, uBuf, vBuf,
+                    image.width, image.height,
+                    yPlane.rowStride, uPlane.rowStride, uPlane.pixelStride,
+                    image.imageInfo.rotationDegrees,
+                    camBitmap,
+                    flags
+                )
+            }
             latestDetections = res
 
             val imu = try { JSONObject(getImuJson()) } catch (_: Exception) { JSONObject() }
@@ -877,7 +898,11 @@ class NativeCameraPanoView(
             lgmdTxtPaint.color = Color.parseColor(if (night) "#ff1f1f" else "#f43f5e")
             invalidate()
         }
-        private val bmpPaint = Paint().apply { isFilterBitmap = false }
+        fun setBilinearFilter(enable: Boolean) {
+            bmpPaint.isFilterBitmap = enable
+            postInvalidate()
+        }
+        private val bmpPaint = Paint().apply { isFilterBitmap = true }
         private val stmdPaint = Paint().apply {
             color = Color.parseColor("#fbbf24")
             style = Paint.Style.STROKE
@@ -904,7 +929,9 @@ class NativeCameraPanoView(
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val dst = RectF(0f, 0f, width.toFloat(), height.toFloat())
-            canvas.drawBitmap(camBitmap, null, dst, bmpPaint)
+            synchronized(camBitmapLock) {
+                canvas.drawBitmap(camBitmap, null, dst, bmpPaint)
+            }
 
             val res = latestDetections
             val cw = width / 12f
