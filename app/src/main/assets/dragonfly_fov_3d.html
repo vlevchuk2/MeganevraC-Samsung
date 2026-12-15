@@ -836,6 +836,24 @@
 
     let premiumActive = false;
     let camStream = null;
+    window.__meganevraPaused = false;
+    window.__meganevraStopHtmlCamera = function() {
+      try {
+        premiumActive = false;
+        if (typeof premiumOverlay !== 'undefined' && premiumOverlay) {
+          premiumOverlay.classList.add('hidden');
+        }
+        if (camStream) {
+          camStream.getTracks().forEach(t => t.stop());
+          camStream = null;
+        }
+        if (typeof camVideo !== 'undefined' && camVideo) {
+          camVideo.pause();
+          camVideo.srcObject = null;
+        }
+      } catch (e) {}
+    };
+
     let prevFrameData = null;
     let hudExpanded = false;
     let gyroState = { pitch: 0, roll: 0, yaw: 0, hasRealSensor: false };
@@ -1835,6 +1853,7 @@
 
     function animate() {
       requestAnimationFrame(animate);
+      if (window.__meganevraPaused) return;
       const t = clock.getElapsedTime();
 
       if (premiumActive) {
