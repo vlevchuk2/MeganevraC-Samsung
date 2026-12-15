@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val MAX_MOTION_CELL_HITS = 36_000
         private const val MAX_UI_EVENTS = 500
         private const val MAX_DEBUG_TRACE = 500
-        private const val APP_VERSION = "2.5.8"
+        private const val APP_VERSION = "2.5.9"
     }
 
     private lateinit var webView: WebView
@@ -324,16 +324,31 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 if (webView.url == null) webView.loadUrl("${TRUSTED_PREFIX}dragonfly_fov_3d.html")
             }
         }
+        fun releaseWebViewCamera(): Boolean {
+            val wasWebVisible = webView.visibility == View.VISIBLE
+            if (isTrustedOriginLoaded) {
+                webView.evaluateJavascript(
+                    "(function(){try{if(window.camStream){window.camStream.getTracks().forEach(function(t){t.stop();});window.camStream=null;}document.querySelectorAll('video').forEach(function(v){if(v.srcObject){v.srcObject.getTracks().forEach(function(t){t.stop();});v.srcObject=null;}});}catch(e){}})();",
+                    null
+                )
+            }
+            return wasWebVisible
+        }
         val btnCamPano = Button(this).apply {
             text = "Камера"
             textSize = 10f
             setOnClickListener {
                 recordNativeUiEvent("native_topbar", "navigate", "btnCamPano", "NativeCameraPanoView")
                 recordDebugTrace("Navigation", "show_native_cam_pano", "NativeCameraPanoView")
+                val wasWeb = releaseWebViewCamera()
                 webView.visibility = View.GONE
                 nativeHwLogger.setVisible(false)
                 nativeTuningView.setVisible(false)
-                nativeCameraPanoView.setVisible(true)
+                if (wasWeb) {
+                    webView.postDelayed({ nativeCameraPanoView.setVisible(true) }, 180L)
+                } else {
+                    nativeCameraPanoView.setVisible(true)
+                }
             }
         }
         val btnTuning = Button(this).apply {
@@ -342,6 +357,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setOnClickListener {
                 recordNativeUiEvent("native_topbar", "navigate", "btnTuning", "NativeTuningView")
                 recordDebugTrace("Navigation", "show_native_tuning", "NativeTuningView")
+                releaseWebViewCamera()
                 webView.visibility = View.GONE
                 nativeHwLogger.setVisible(false)
                 nativeCameraPanoView.setVisible(false)
@@ -354,6 +370,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setOnClickListener {
                 recordNativeUiEvent("native_topbar", "navigate", "btnTest", "NativeHwTestLogger")
                 recordDebugTrace("Navigation", "show_native_hw_logger", "NativeHwTestLogger")
+                releaseWebViewCamera()
                 webView.visibility = View.GONE
                 nativeCameraPanoView.setVisible(false)
                 nativeTuningView.setVisible(false)
