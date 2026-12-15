@@ -384,7 +384,8 @@ static void process_motion_grid_locked(
 
             if (netHit >= minHit && netGrowth >= minGrowth && bilateralOk) {
                 if (g_lgmd_streak[i] < 10) g_lgmd_streak[i]++;
-                if (g_lgmd_streak[i] >= streakReq) {
+                int32_t reqStreak = ffiHold ? (streakReq + 1) : streakReq;
+                if (g_lgmd_streak[i] >= reqStreak) {
                     for (int k = 0; k < 2; k++) {
                         if (k >= lgmdCount || netGrowth > lgmdScore[k]) {
                             if (k == 0 && lgmdCount > 0) {
@@ -487,6 +488,19 @@ Java_com_meganevra_dragonfly_MainActivity_nativeUpdateRotVec(
     g_imu.roll = rollDeg;
     g_imu.rotCount++;
     g_imu.lastTsMs = (int64_t)tsMs;
+    pthread_mutex_unlock(&g_state_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_com_meganevra_dragonfly_MainActivity_nativeUpdateAccPitchRoll(
+        JNIEnv* env, jobject thiz, jfloat pitchDeg, jfloat rollDeg, jlong tsMs) {
+    (void)env; (void)thiz;
+    pthread_mutex_lock(&g_state_lock);
+    if (g_imu.rotCount == 0) {
+        g_imu.pitch = clampf(pitchDeg, -85.0f, 85.0f);
+        g_imu.roll = clampf(rollDeg, -85.0f, 85.0f);
+        g_imu.lastTsMs = (int64_t)tsMs;
+    }
     pthread_mutex_unlock(&g_state_lock);
 }
 
