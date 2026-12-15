@@ -62,4 +62,12 @@
     <string name="mod_estmd_onoff">ESTMD ON/OFF Полярність</string>
     <string name="mod_fine_grid">Сітка 24×16 (384 оматидії)</string>
     <string name="mod_lgmd_bilateral">D-LGMD Білатеральне розширення</string>
+
+    <!-- Low-Res Processed Preview & Video Recording -->
+    <string name="cam_btn_rec_video">REC Відео</string>
+    <string name="cam_btn_stop_video">Стоп Відео</string>
+    <string name="cam_chk_native_lowres">1:1 Лоу-рез</string>
+    <string name="cam_toast_video_saved">Відео (%1$dx%2$d): Downloads/MeganevraLogs/%3$s</string>
+    <string name="cam_toast_video_err">Помилка запису відео: %1$s</string>
+    <string name="cam_status_video_rec">REC %1$dx%2$d (оброблене відео + оверлеї)...</string>
 </resources>
