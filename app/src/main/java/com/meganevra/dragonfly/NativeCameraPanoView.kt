@@ -785,7 +785,9 @@ class NativeCameraPanoView(
                         CaptureRequest.CONTROL_AF_MODE,
                         CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
                     )
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                onLogTrace("NativeVideoRec", "encode_error", e.message ?: "err")
+            }
 
                 val analysis = analysisBuilder.build()
 
@@ -966,7 +968,12 @@ class NativeCameraPanoView(
         if (endOfStream) {
             try { codec.signalEndOfInputStream() } catch (_: Exception) {}
         }
+        val deadlineNs = if (endOfStream) System.nanoTime() + 1_500_000_000L else 0L
         while (true) {
+            if (endOfStream && System.nanoTime() > deadlineNs) {
+                onLogTrace("NativeVideoRec", "eos_timeout", "1500ms")
+                break
+            }
             val outIdx = codec.dequeueOutputBuffer(videoBufferInfo, if (endOfStream) 10_000L else 0L)
             if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 if (!endOfStream) break
@@ -997,7 +1004,7 @@ class NativeCameraPanoView(
             if (!videoRecording) return
             val surf = videoInputSurface ?: return
             try {
-                val canvas = surf.lockCanvas(null)
+                val canvas = surf.lockHardwareCanvas()
                 try {
                     val w = videoRecW.toFloat()
                     val h = videoRecH.toFloat()
@@ -1111,7 +1118,10 @@ class NativeCameraPanoView(
                 rootView.post {
                     Toast.makeText(context, context.getString(R.string.cam_toast_video_saved, w, h, f.name), Toast.LENGTH_LONG).show()
                 }
-                onLogTrace("NativeVideoRec", "saved_mp4", "${f.name},${f.length()}B")
+                val durMs = (System.nanoTime() - videoStartNs) / 1_000_000L
+                val sz = f.length()
+                f.delete()
+                onLogTrace("NativeVideoRec", "saved_mp4", "${f.name},${sz}B,${durMs}ms")
             } catch (e: Exception) {
                 rootView.post {
                     Toast.makeText(context, context.getString(R.string.cam_toast_video_err, e.message ?: "err"), Toast.LENGTH_SHORT).show()
