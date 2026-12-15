@@ -979,6 +979,26 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
         ? ((float)outH * 0.5f + (pitch / 45.0f) * ((float)outH * 0.35f))
         : ((float)outH * 0.5f);
 
+    // Fast 16x16 subsampled frame mean to compensate global light blinks / AE shifts
+    float meanShift = 0.0f;
+    if (hasPrev && useMotion) {
+        int32_t approxSum = 0;
+        int32_t approxCnt = 0;
+        int stepX = lutW > 16 ? (lutW >> 4) : 1;
+        int stepY = lutH > 16 ? (lutH >> 4) : 1;
+        for (int sy = 0; sy < lutH; sy += stepY) {
+            int rOff = yYOff[sy];
+            for (int sx = 0; sx < lutW; sx += stepX) {
+                approxSum += (int32_t)yPtr[rOff + xYOff[sx]];
+                approxCnt++;
+            }
+        }
+        if (approxCnt > 0) {
+            float approxCurMean = (float)approxSum / (float)approxCnt;
+            meanShift = clampf(approxCurMean - prevMean, -45.0f, 45.0f);
+        }
+    }
+
     int32_t cellHits[GRID_MAX_SIZE] = {0};
     int32_t cellSamples[GRID_MAX_SIZE] = {0};
     int step = useMosaic ? vCfgSnap.mosaicStep : 1;
@@ -1065,7 +1085,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                 int32_t sr, sg, sb;
                 yuv_to_rgb_q10(yc, (int)uPtr[uvc] - 128, (int)vPtr[uvc] - 128, &sr, &sg, &sb);
                 rAvg = (float)sr; gAvg = (float)sg; bAvg = (float)sb; yAvg = (float)yc;
-                if (vCfgSnap.sharpenAmt > 0.02f) {
+                if (vCfgSnap.sharpenAmt > 0.02f || useMotion) {
                     int colXm = xYOff[colXmArr[cx]], colXp = xYOff[colXpArr[cx]];
                     float yNbr = (float)yPtr[rowYm + colXc] + (float)yPtr[rowYp + colXc] +
                                  (float)yPtr[rowYc + colXm] + (float)yPtr[rowYc + colXp];
@@ -1081,6 +1101,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
             }
 
             uint8_t luma = clamp_u8(yAvg);
+            uint8_t motionLuma = (step == 1) ? clamp_u8(0.5f * yAvg + 0.5f * yNeighborhoodAvg) : luma;
             float dorsalW = useUv
                 ? fast_sigmoid(-(xSinRByCx[cx] + rowCosR) * invFeatherPx)
                 : 0.0f;
@@ -1096,7 +1117,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                 cellSamples[cellIdx]++;
                 lumaSum += (int64_t)luma;
                 lumaSamples++;
-                float sDiff = hasPrev ? ((float)luma - (float)prevLumaPtr[pIdx]) : 0.0f;
+                float sDiff = hasPrev ? (((float)motionLuma - (float)prevLumaPtr[pIdx]) - meanShift) : 0.0f;
                 uint8_t onV = (sDiff > 0.0f) ? clamp_u8(sDiff) : 0;
                 uint8_t offV = (sDiff < 0.0f) ? clamp_u8(-sDiff) : 0;
                 if (modEstmdOnOff) {
@@ -1107,7 +1128,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                     bool hit = false;
                     if (modEstmdOnOff) {
                         float corr = ((float)onV * (float)prevOffPtr[pIdx] + (float)offV * (float)prevOnPtr[pIdx]) * invDiffThresh;
-                        hit = (fabsf(sDiff) > diffThresh) || (corr > diffThresh * 0.65f);
+                        hit = (fabsf(sDiff) > diffThresh * 1.25f) || (fabsf(sDiff) > diffThresh * 0.85f && corr > diffThresh * 0.45f);
                     } else {
                         hit = fabsf(sDiff) > diffThresh;
                     }
@@ -1116,7 +1137,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                         cellHits[cellIdx]++;
                     }
                 }
-                nextLumaPtr[pIdx] = luma;
+                nextLumaPtr[pIdx] = motionLuma;
             }
 
             if (useNightRed) {
