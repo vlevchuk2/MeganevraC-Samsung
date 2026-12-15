@@ -56,4 +56,10 @@
     <string name="vparam_luma_gain">Підсилення яскравості (Luma Gain)</string>
     <string name="vparam_contrast">Контраст (Legacy Curve)</string>
     <string name="vparam_ocelli_horizon">Лінія горизонту Оцелі (0=OFF 1=ON)</string>
+
+    <!-- Live-Switchable STMD / LGMD Modules -->
+    <string name="tuning_modules_title">Перемикані модулі STMD / LGMD (Live)</string>
+    <string name="mod_estmd_onoff">ESTMD ON/OFF Полярність</string>
+    <string name="mod_fine_grid">Сітка 24×16 (384 оматидії)</string>
+    <string name="mod_lgmd_bilateral">D-LGMD Білатеральне розширення</string>
 </resources>
