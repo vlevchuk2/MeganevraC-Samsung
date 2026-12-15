@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,6 +27,9 @@ class NativeTuningView(
     private val getParamsNative: () -> FloatArray,
     private val setParamsNative: (FloatArray) -> Unit,
     private val onPersistParams: (FloatArray) -> Unit,
+    private val getModulesNative: () -> Int,
+    private val setModulesNative: (Int) -> Unit,
+    private val onPersistModules: (Int) -> Unit,
     private val getVideoConfigNative: () -> FloatArray,
     private val setVideoConfigNative: (FloatArray) -> Unit,
     private val onPersistVideoConfig: (FloatArray) -> Unit,
@@ -40,6 +44,8 @@ class NativeTuningView(
     private val coreSeekBars = mutableListOf<SeekBar>()
     private val coreValueLabels = mutableListOf<TextView>()
     private val currentParams = FloatArray(12)
+    private var currentModulesMask = 0x07
+    private val moduleCheckBoxes = mutableListOf<Pair<Int, CheckBox>>()
 
     private val videoSeekBars = mutableListOf<SeekBar>()
     private val videoValueLabels = mutableListOf<TextView>()
@@ -185,7 +191,11 @@ class NativeTuningView(
             setOnClickListener {
                 val defs = FloatArray(12) { coreSpecs[it].def }
                 applyAndSyncCore(defs)
-                onLogTrace("NativeTuning", "reset_defaults", "12_params")
+                currentModulesMask = 0x07
+                setModulesNative(currentModulesMask)
+                onPersistModules(currentModulesMask)
+                moduleCheckBoxes.forEach { (bit, cb) -> cb.isChecked = (currentModulesMask and bit) != 0 }
+                onLogTrace("NativeTuning", "reset_defaults", "12_params_and_modules")
             }
         }
         headerRow.addView(titleTv)
@@ -254,6 +264,51 @@ class NativeTuningView(
         utilRow.addView(btnSaveKw)
         utilRow.addView(btnDebug)
         corePanel.addView(utilRow)
+
+        currentModulesMask = getModulesNative()
+        val modCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(10), px(8), px(10), px(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = px(10).toFloat()
+                setStroke(1, Color.parseColor("#1E293B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = px(10) }
+        }
+        val modHeader = TextView(context).apply {
+            text = context.getString(R.string.tuning_modules_title)
+            setTextColor(Color.parseColor("#38bdf8"))
+            textSize = 12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(0, 0, 0, px(4))
+        }
+        modCard.addView(modHeader)
+        val modSpecs = listOf(
+            1 to R.string.mod_estmd_onoff,
+            2 to R.string.mod_fine_grid,
+            4 to R.string.mod_lgmd_bilateral
+        )
+        modSpecs.forEach { (bit, titleRes) ->
+            val cb = CheckBox(context).apply {
+                text = context.getString(titleRes)
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#e2e8f0"))
+                isChecked = (currentModulesMask and bit) != 0
+                setOnCheckedChangeListener { _, checked ->
+                    currentModulesMask = if (checked) (currentModulesMask or bit) else (currentModulesMask and bit.inv())
+                    setModulesNative(currentModulesMask)
+                    onPersistModules(currentModulesMask)
+                    onLogTrace("NativeTuning", "module_bit_$bit", checked.toString())
+                }
+            }
+            moduleCheckBoxes.add(bit to cb)
+            modCard.addView(cb)
+        }
+        corePanel.addView(modCard)
 
         val initialCore = getParamsNative()
         for (i in 0 until 12) {
