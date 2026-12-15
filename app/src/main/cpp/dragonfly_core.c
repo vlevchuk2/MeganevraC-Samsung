@@ -980,6 +980,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
         : ((float)outH * 0.5f);
 
     int32_t cellHits[GRID_MAX_SIZE] = {0};
+    int32_t cellSamples[GRID_MAX_SIZE] = {0};
     int step = useMosaic ? vCfgSnap.mosaicStep : 1;
     if (step < 1) step = 1;
     if (step > 6) step = 6;
@@ -1091,6 +1092,8 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                 int mx = (cx * CAM_W) / lutW;
                 if (mx >= CAM_W) mx = CAM_W - 1;
                 int pIdx = cyRowBase + mx;
+                int cellIdx = gyBase + gxByCx[cx];
+                cellSamples[cellIdx]++;
                 lumaSum += (int64_t)luma;
                 lumaSamples++;
                 float sDiff = hasPrev ? ((float)luma - (float)prevLumaPtr[pIdx]) : 0.0f;
@@ -1110,7 +1113,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                     }
                     if (hit) {
                         nr = 255.0f; ng = 220.0f; nb = 60.0f;
-                        cellHits[gyBase + gxByCx[cx]]++;
+                        cellHits[cellIdx]++;
                     }
                 }
                 nextLumaPtr[pIdx] = luma;
@@ -1172,6 +1175,13 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
         g_cam_has_prev = 1;
         imuSnap = g_imu;
         paramsSnap = g_params;
+        int32_t totalGridCells = gridCols * gridRows;
+        for (int i = 0; i < totalGridCells; i++) {
+            int32_t s = cellSamples[i];
+            if (s > 0) {
+                cellHits[i] = (cellHits[i] * 40 + (s >> 1)) / s;
+            }
+        }
         process_motion_grid_locked(cellHits, gridCols, gridRows, &imuSnap, &paramsSnap, useLptcFfi, useLgmd, modLgmdBilateral, out);
     }
     out[15] = (jint)lroundf(newMean);
