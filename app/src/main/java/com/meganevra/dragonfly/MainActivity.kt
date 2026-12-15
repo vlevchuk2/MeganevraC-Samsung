@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val MAX_MOTION_CELL_HITS = 36_000
         private const val MAX_UI_EVENTS = 500
         private const val MAX_DEBUG_TRACE = 500
-        private const val APP_VERSION = "2.6.0"
+        private const val APP_VERSION = "2.6.1"
     }
 
     private lateinit var webView: WebView
