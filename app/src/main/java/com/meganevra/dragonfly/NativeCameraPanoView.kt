@@ -156,7 +156,7 @@ class NativeCameraPanoView(
     private var vFallback: ByteBuffer? = null
 
     @Volatile
-    private var latestDetections = IntArray(16)
+    private var latestDetections = IntArray(17)
 
     @Volatile
     private var latestPitch = 0f
@@ -934,14 +934,16 @@ class NativeCameraPanoView(
             }
 
             val res = latestDetections
-            val cw = width / 12f
-            val ch = height / 8f
+            val gridCols = if (res.size > 16 && res[16] == 24) 24 else 12
+            val gridRows = if (gridCols == 24) 16 else 8
+            val cw = width / gridCols.toFloat()
+            val ch = height / gridRows.toFloat()
             val stmdCount = res[1].coerceIn(0, 4)
             for (k in 0 until stmdCount) {
                 val idx = res[3 + k * 2]
                 if (idx < 0) continue
-                val gx = idx % 12
-                val gy = idx / 12
+                val gx = idx % gridCols
+                val gy = idx / gridCols
                 val l = gx * cw + 4f
                 val t = gy * ch + 4f
                 canvas.drawRect(l, t, l + cw - 8f, t + ch - 8f, stmdPaint)
@@ -951,8 +953,8 @@ class NativeCameraPanoView(
             for (k in 0 until lgmdCount) {
                 val idx = res[11 + k * 2]
                 if (idx < 0) continue
-                val gx = idx % 12
-                val gy = idx / 12
+                val gx = idx % gridCols
+                val gy = idx / gridCols
                 val l = gx * cw
                 val t = gy * ch
                 canvas.drawRect(l, t, l + cw, t + ch, lgmdPaint)
