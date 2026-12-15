@@ -62,6 +62,7 @@
     <string name="mod_estmd_onoff">ESTMD ON/OFF Полярність</string>
     <string name="mod_fine_grid">Сітка 24×16 (384 оматидії)</string>
     <string name="mod_lgmd_bilateral">D-LGMD Білатеральне розширення</string>
+    <string name="mod_lgmd_biophys">Біофізичний LGMD (E/I/S + кільця)</string>
 
     <!-- Low-Res Processed Preview & Video Recording -->
     <string name="cam_btn_rec_video">REC Відео</string>
