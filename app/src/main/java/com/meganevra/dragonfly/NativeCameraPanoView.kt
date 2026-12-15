@@ -9,8 +9,17 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.content.ContentValues
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.Surface
+import java.io.File
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -103,6 +112,24 @@ class NativeCameraPanoView(
     private val chkAutoBw: CheckBox
     private val chkLptcFfi: CheckBox
     private val chkUv: CheckBox
+    private val chkNativeLowRes: CheckBox
+    private val btnRecVideo: Button
+
+    @Volatile
+    private var nativeLowResPreview = false
+    @Volatile
+    private var videoRecording = false
+    private val videoRecLock = Any()
+    private var videoCodec: MediaCodec? = null
+    private var videoMuxer: MediaMuxer? = null
+    private var videoInputSurface: Surface? = null
+    private var videoTrackIndex = -1
+    private var videoMuxerStarted = false
+    private var videoStartNs = 0L
+    private var videoOutFile: File? = null
+    private var videoRecW = 0
+    private var videoRecH = 0
+    private val videoBufferInfo = MediaCodec.BufferInfo()
 
     private val camBitmapLock = Any()
     @Volatile
@@ -255,6 +282,17 @@ class NativeCameraPanoView(
         chkVoiceTts = CheckBox(context).apply {
             text = "TTS"; isChecked = true; textSize = 10.5f; setTextColor(Color.parseColor("#38bdf8"))
         }
+        chkNativeLowRes = CheckBox(context).apply {
+            text = context.getString(R.string.cam_chk_native_lowres)
+            isChecked = false
+            textSize = 10f
+            setTextColor(Color.parseColor("#fbbf24"))
+            setOnCheckedChangeListener { _, checked ->
+                nativeLowResPreview = checked
+                canvasView.invalidate()
+                onLogTrace("NativeCameraX", "native_lowres_preview", checked.toString())
+            }
+        }
         fun makeSmallBtn(title: String, bg: String, fg: String) = Button(context).apply {
             text = title
             textSize = 10f
@@ -275,6 +313,7 @@ class NativeCameraPanoView(
         chkRow.addView(chkLptcFfi)
         chkRow.addView(chkAutoBw)
         chkRow.addView(chkVoiceTts)
+        chkRow.addView(chkNativeLowRes)
         chkRow.addView(btnTorch)
         chkRow.addView(btnNight)
         bottomPanel.addView(chkRow)
@@ -331,10 +370,12 @@ class NativeCameraPanoView(
         btnPanoRec = makeBtn("Запис 360°", "#f59e0b", "#020617")
         btnPanoConvert = makeBtn("Конверт", "#10b981", "#020617")
         btnBwNow = makeBtn("Ч/Б Фото", "#334155", "#f8fafc")
+        btnRecVideo = makeBtn(context.getString(R.string.cam_btn_rec_video), "#dc2626", "#f8fafc")
         btnVoice = makeBtn("Голос: OFF", "#1e293b", "#e2e8f0")
         btnRow.addView(btnPanoRec)
         btnRow.addView(btnPanoConvert)
         btnRow.addView(btnBwNow)
+        btnRow.addView(btnRecVideo)
         btnRow.addView(btnVoice)
         bottomPanel.addView(btnRow)
 
@@ -386,6 +427,14 @@ class NativeCameraPanoView(
 
         btnBwNow.setOnClickListener {
             saveBwSnapshot("MANUAL", latestDetections[1], latestDetections[2])
+        }
+
+        btnRecVideo.setOnClickListener {
+            if (!videoRecording) {
+                startProcessedVideoRecording()
+            } else {
+                stopProcessedVideoRecording()
+            }
         }
 
         btnVoice.setOnClickListener {
@@ -693,7 +742,7 @@ class NativeCameraPanoView(
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
-    fun startCameraIfPermitted() {
+    fun startCameraIfPermitted(retryCount: Int = 0) {
         if (!isActive || torchMode == TorchMode.STROBE) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             onRequestCameraPermission()
@@ -752,12 +801,16 @@ class NativeCameraPanoView(
                 }
                 onLogTrace("NativeCameraX", "camera_started", "YUV_420_888 -> C")
             } catch (e: Exception) {
-                onLogTrace("NativeCameraX", "camera_error", e.message ?: "error")
+                onLogTrace("NativeCameraX", "camera_error", "${e.message ?: "error"} (retry=$retryCount)")
+                if (retryCount < 3 && isActive && torchMode != TorchMode.STROBE) {
+                    rootView.postDelayed({ startCameraIfPermitted(retryCount + 1) }, 280L)
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
     private fun stopCamera() {
+        if (videoRecording) stopProcessedVideoRecording()
         setTorchMode(TorchMode.OFF)
         boundCamera = null
         try {
@@ -791,6 +844,9 @@ class NativeCameraPanoView(
                 )
             }
             latestDetections = res
+            if (videoRecording) {
+                encodeProcessedVideoFrame(res)
+            }
 
             val imu = try { JSONObject(getImuJson()) } catch (_: Exception) { JSONObject() }
             val yaw = imu.optDouble("yaw", 0.0).toFloat()
@@ -852,6 +908,215 @@ class NativeCameraPanoView(
             }
         } finally {
             image.close()
+        }
+    }
+
+    private fun startProcessedVideoRecording() {
+        val (w, h) = synchronized(camBitmapLock) {
+            (camBitmap.width and 1.inv()) to (camBitmap.height and 1.inv())
+        }
+        if (w < 64 || h < 64) return
+        synchronized(videoRecLock) {
+            if (videoRecording) return
+            try {
+                val outDir = File(context.cacheDir, "logs").apply { mkdirs() }
+                val outFile = File(outDir, "meganevra_proc_${w}x${h}_${System.currentTimeMillis()}.mp4")
+                val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 6).coerceAtLeast(600_000))
+                    setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                }
+                val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                val surf = codec.createInputSurface()
+                val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                codec.start()
+
+                videoCodec = codec
+                videoMuxer = muxer
+                videoInputSurface = surf
+                videoOutFile = outFile
+                videoRecW = w
+                videoRecH = h
+                videoTrackIndex = -1
+                videoMuxerStarted = false
+                videoStartNs = System.nanoTime()
+                videoRecording = true
+
+                rootView.post {
+                    btnRecVideo.text = context.getString(R.string.cam_btn_stop_video)
+                    (btnRecVideo.background as? GradientDrawable)?.setColor(Color.parseColor("#991b1b"))
+                    tvPanoStatus.text = context.getString(R.string.cam_status_video_rec, w, h)
+                }
+                onLogTrace("NativeVideoRec", "start_lowres_rec", "${w}x${h}")
+            } catch (e: Exception) {
+                videoRecording = false
+                rootView.post {
+                    Toast.makeText(context, context.getString(R.string.cam_toast_video_err, e.message ?: "err"), Toast.LENGTH_SHORT).show()
+                }
+                onLogTrace("NativeVideoRec", "start_error", e.message ?: "err")
+            }
+        }
+    }
+
+    private fun drainVideoEncoderLocked(endOfStream: Boolean) {
+        val codec = videoCodec ?: return
+        val muxer = videoMuxer ?: return
+        if (endOfStream) {
+            try { codec.signalEndOfInputStream() } catch (_: Exception) {}
+        }
+        while (true) {
+            val outIdx = codec.dequeueOutputBuffer(videoBufferInfo, if (endOfStream) 10_000L else 0L)
+            if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream) break
+                continue
+            } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (!videoMuxerStarted) {
+                    videoTrackIndex = muxer.addTrack(codec.outputFormat)
+                    muxer.start()
+                    videoMuxerStarted = true
+                }
+            } else if (outIdx >= 0) {
+                val buf = codec.getOutputBuffer(outIdx)
+                if (buf != null && videoBufferInfo.size > 0 && videoMuxerStarted &&
+                    (videoBufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                ) {
+                    buf.position(videoBufferInfo.offset)
+                    buf.limit(videoBufferInfo.offset + videoBufferInfo.size)
+                    muxer.writeSampleData(videoTrackIndex, buf, videoBufferInfo)
+                }
+                codec.releaseOutputBuffer(outIdx, false)
+                if ((videoBufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+            }
+        }
+    }
+
+    private fun encodeProcessedVideoFrame(res: IntArray) {
+        synchronized(videoRecLock) {
+            if (!videoRecording) return
+            val surf = videoInputSurface ?: return
+            try {
+                val canvas = surf.lockCanvas(null)
+                try {
+                    val w = videoRecW.toFloat()
+                    val h = videoRecH.toFloat()
+                    val dst = RectF(0f, 0f, w, h)
+                    synchronized(camBitmapLock) {
+                        canvas.drawBitmap(camBitmap, null, dst, Paint().apply { isFilterBitmap = false })
+                    }
+                    val gridCols = if (res.size > 16 && res[16] == 24) 24 else 12
+                    val gridRows = if (gridCols == 24) 16 else 8
+                    val cw = w / gridCols.toFloat()
+                    val ch = h / gridRows.toFloat()
+                    val scaleTxt = (w / 360f).coerceIn(0.65f, 1.3f)
+                    val sPaint = Paint().apply {
+                        color = Color.parseColor("#fbbf24")
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2f * scaleTxt
+                    }
+                    val lPaint = Paint().apply {
+                        color = Color.parseColor("#f43f5e")
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.5f * scaleTxt
+                    }
+                    val tPaint = Paint().apply {
+                        color = Color.parseColor("#fbbf24")
+                        textSize = 11f * scaleTxt
+                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        isAntiAlias = true
+                    }
+                    val ltPaint = Paint(tPaint).apply { color = Color.parseColor("#f43f5e") }
+                    val stmdCount = res[1].coerceIn(0, 4)
+                    for (k in 0 until stmdCount) {
+                        val idx = res[3 + k * 2]
+                        if (idx < 0) continue
+                        val gx = idx % gridCols
+                        val gy = idx / gridCols
+                        val l = gx * cw + 2f
+                        val t = gy * ch + 2f
+                        canvas.drawRect(l, t, l + cw - 4f, t + ch - 4f, sPaint)
+                        canvas.drawText("S#${k + 1}", l + 2f, (t - 2f).coerceAtLeast(10f), tPaint)
+                    }
+                    val lgmdCount = res[2].coerceIn(0, 2)
+                    for (k in 0 until lgmdCount) {
+                        val idx = res[11 + k * 2]
+                        if (idx < 0) continue
+                        val gx = idx % gridCols
+                        val gy = idx / gridCols
+                        val l = gx * cw
+                        val t = gy * ch
+                        canvas.drawRect(l, t, l + cw, t + ch, lPaint)
+                        canvas.drawText("LGMD", l + 2f, (t + ch + 10f).coerceAtMost(h - 4f), ltPaint)
+                    }
+                    val hudBg = Paint().apply { color = Color.argb(170, 15, 23, 42) }
+                    val hudH = 16f * scaleTxt
+                    canvas.drawRect(0f, 0f, w, hudH, hudBg)
+                    val ffiStr = if (!chkLptcFfi.isChecked) "OFF" else if (res[0] == 1) "HOLD" else "OK"
+                    canvas.drawText(
+                        "S:${res[1]} L:${res[2]} FFI:$ffiStr P:${latestPitch.roundToInt()}° ${videoRecW}x${videoRecH}",
+                        4f, hudH - 4f * scaleTxt,
+                        Paint(tPaint).apply { color = Color.parseColor("#38bdf8"); textSize = 9.5f * scaleTxt }
+                    )
+                } finally {
+                    surf.unlockCanvasAndPost(canvas)
+                }
+                drainVideoEncoderLocked(false)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopProcessedVideoRecording() {
+        var outFile: File? = null
+        var w = 0
+        var h = 0
+        synchronized(videoRecLock) {
+            if (!videoRecording) return
+            videoRecording = false
+            outFile = videoOutFile
+            w = videoRecW
+            h = videoRecH
+            try { drainVideoEncoderLocked(true) } catch (_: Exception) {}
+            try { videoCodec?.stop() } catch (_: Exception) {}
+            try { videoCodec?.release() } catch (_: Exception) {}
+            try { if (videoMuxerStarted) videoMuxer?.stop() } catch (_: Exception) {}
+            try { videoMuxer?.release() } catch (_: Exception) {}
+            try { videoInputSurface?.release() } catch (_: Exception) {}
+            videoCodec = null
+            videoMuxer = null
+            videoInputSurface = null
+            videoOutFile = null
+            videoMuxerStarted = false
+        }
+        rootView.post {
+            btnRecVideo.text = context.getString(R.string.cam_btn_rec_video)
+            (btnRecVideo.background as? GradientDrawable)?.setColor(Color.parseColor("#dc2626"))
+            tvPanoStatus.text = "360° Панорама (C Core): готова до запису"
+        }
+        val f = outFile ?: return
+        if (!f.exists() || f.length() == 0L) return
+        thread(name = "MeganevraSaveMp4") {
+            try {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, f.name)
+                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MeganevraLogs")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                if (uri != null) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        f.inputStream().use { it.copyTo(out) }
+                    }
+                }
+                rootView.post {
+                    Toast.makeText(context, context.getString(R.string.cam_toast_video_saved, w, h, f.name), Toast.LENGTH_LONG).show()
+                }
+                onLogTrace("NativeVideoRec", "saved_mp4", "${f.name},${f.length()}B")
+            } catch (e: Exception) {
+                rootView.post {
+                    Toast.makeText(context, context.getString(R.string.cam_toast_video_err, e.message ?: "err"), Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -928,26 +1193,38 @@ class NativeCameraPanoView(
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val dst = RectF(0f, 0f, width.toFloat(), height.toFloat())
+            val dst = RectF()
+            val prevFilter = bmpPaint.isFilterBitmap
             synchronized(camBitmapLock) {
+                if (nativeLowResPreview) {
+                    val bw = camBitmap.width.toFloat().coerceAtMost(width.toFloat())
+                    val bh = camBitmap.height.toFloat().coerceAtMost(height.toFloat())
+                    val left = (width - bw) * 0.5f
+                    val top = (height - bh) * 0.5f
+                    dst.set(left, top, left + bw, top + bh)
+                    bmpPaint.isFilterBitmap = false
+                } else {
+                    dst.set(0f, 0f, width.toFloat(), height.toFloat())
+                }
                 canvas.drawBitmap(camBitmap, null, dst, bmpPaint)
             }
+            bmpPaint.isFilterBitmap = prevFilter
 
             val res = latestDetections
             val gridCols = if (res.size > 16 && res[16] == 24) 24 else 12
             val gridRows = if (gridCols == 24) 16 else 8
-            val cw = width / gridCols.toFloat()
-            val ch = height / gridRows.toFloat()
+            val cw = dst.width() / gridCols.toFloat()
+            val ch = dst.height() / gridRows.toFloat()
             val stmdCount = res[1].coerceIn(0, 4)
             for (k in 0 until stmdCount) {
                 val idx = res[3 + k * 2]
                 if (idx < 0) continue
                 val gx = idx % gridCols
                 val gy = idx / gridCols
-                val l = gx * cw + 4f
-                val t = gy * ch + 4f
+                val l = dst.left + gx * cw + 4f
+                val t = dst.top + gy * ch + 4f
                 canvas.drawRect(l, t, l + cw - 8f, t + ch - 8f, stmdPaint)
-                canvas.drawText("STMD#${k + 1}", l + 4f, (t - 6f).coerceAtLeast(24f), txtPaint)
+                canvas.drawText("STMD#${k + 1}", l + 4f, (t - 6f).coerceAtLeast(dst.top + 20f), txtPaint)
             }
             val lgmdCount = res[2].coerceIn(0, 2)
             for (k in 0 until lgmdCount) {
@@ -955,10 +1232,10 @@ class NativeCameraPanoView(
                 if (idx < 0) continue
                 val gx = idx % gridCols
                 val gy = idx / gridCols
-                val l = gx * cw
-                val t = gy * ch
+                val l = dst.left + gx * cw
+                val t = dst.top + gy * ch
                 canvas.drawRect(l, t, l + cw, t + ch, lgmdPaint)
-                canvas.drawText("LGMD LOOM", l + 4f, (t + ch + 24f).coerceAtMost(height - 8f), lgmdTxtPaint)
+                canvas.drawText("LGMD LOOM", l + 4f, (t + ch + 24f).coerceAtMost(dst.bottom - 8f), lgmdTxtPaint)
             }
         }
     }
