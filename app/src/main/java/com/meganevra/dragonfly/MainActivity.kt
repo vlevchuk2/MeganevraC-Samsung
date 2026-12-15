@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val MAX_MOTION_CELL_HITS = 36_000
         private const val MAX_UI_EVENTS = 500
         private const val MAX_DEBUG_TRACE = 500
-        private const val APP_VERSION = "2.5.3"
+        private const val APP_VERSION = "2.5.7"
     }
 
     private lateinit var webView: WebView
@@ -520,6 +520,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val parsed = csv.split(',').mapNotNull { it.toFloatOrNull() }
             if (parsed.size == 12) nativeSetDetectorParams(parsed.toFloatArray())
         }
+        val savedModules = prefs.getInt("detector_modules_v1", 0x07)
+        nativeSetDetectorModules(savedModules)
         prefs.getString("video_cfg_v1", null)?.let { csv ->
             val parsed = csv.split(',').mapNotNull { it.toFloatOrNull() }
             if (parsed.size == 8) {
@@ -534,6 +536,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setParamsNative = { arr -> nativeSetDetectorParams(arr) },
             onPersistParams = { arr ->
                 prefs.edit().putString("detector_params_v1", arr.joinToString(",")).apply()
+            },
+            getModulesNative = { nativeGetDetectorModules() },
+            setModulesNative = { mask -> nativeSetDetectorModules(mask) },
+            onPersistModules = { mask ->
+                prefs.edit().putInt("detector_modules_v1", mask).apply()
             },
             getVideoConfigNative = { nativeGetVideoConfig() },
             setVideoConfigNative = { arr -> nativeSetVideoConfig(arr) },
@@ -736,6 +743,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private external fun nativeGetDetectorParams(): FloatArray
     private external fun nativeSetVideoConfig(cfg8: FloatArray)
     private external fun nativeGetVideoConfig(): FloatArray
+    private external fun nativeSetDetectorModules(mask: Int)
+    private external fun nativeGetDetectorModules(): Int
 
     override fun onSensorChanged(event: SensorEvent) {
         lastImuTsMs = System.currentTimeMillis()
