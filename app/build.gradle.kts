@@ -11,8 +11,8 @@ android {
         applicationId = "com.meganevra.dragonfly"
         minSdk = 35
         targetSdk = 35
-        versionCode = 27
-        versionName = "2.5.8"
+        versionCode = 28
+        versionName = "2.5.9"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
