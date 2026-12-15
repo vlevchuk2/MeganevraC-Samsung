@@ -290,7 +290,8 @@ class NativeTuningView(
         val modSpecs = listOf(
             1 to R.string.mod_estmd_onoff,
             2 to R.string.mod_fine_grid,
-            4 to R.string.mod_lgmd_bilateral
+            4 to R.string.mod_lgmd_bilateral,
+            8 to R.string.mod_lgmd_biophys
         )
         modSpecs.forEach { (bit, titleRes) ->
             val cb = CheckBox(context).apply {
