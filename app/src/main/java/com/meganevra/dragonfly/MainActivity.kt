@@ -62,7 +62,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val MAX_MOTION_CELL_HITS = 36_000
         private const val MAX_UI_EVENTS = 500
         private const val MAX_DEBUG_TRACE = 500
-        private const val APP_VERSION = "2.6.1"
+        private const val APP_VERSION = "2.6.2"
+        private const val APP_VERSION_CODE = 31
     }
 
     private lateinit var webView: WebView
@@ -83,6 +84,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var accCount = 0
     private var rotCount = 0
     private var lastImuTsMs = 0L
+    @Volatile private var activeTabId = "hw_test"
     private var pendingPermissionRequest: PermissionRequest? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingVoiceTraining = false
@@ -227,11 +229,56 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             put("sustained_performance_mode", true)
             put("keep_screen_on", true)
         }
+        val socName = HardwareSiliconProfiler.getSocName()
+        val allowedDev = HardwareSiliconProfiler.isAllowedPhase0Device()
+        val trialsArr = if (::nativeCameraPanoView.isInitialized) nativeCameraPanoView.getPhase0TrialsJson() else JSONArray()
+        val winArr = if (::nativeCameraPanoView.isInitialized) nativeCameraPanoView.getPhase0WindowSamplesJson() else JSONArray()
+        val recArr = if (::nativeCameraPanoView.isInitialized) nativeCameraPanoView.getPhase0RecordingsJson() else JSONArray()
+
+        val missingGates = JSONArray()
+        if (Build.MODEL.isBlank()) missingGates.put("device.model")
+        if (socName.isBlank()) missingGates.put("device.soc")
+        var hasValidTrial = false
+        for (i in 0 until trialsArr.length()) {
+            val t = trialsArr.optJSONObject(i) ?: continue
+            if (t.optInt("frames", 0) > 0 && t.optString("clock") == "analysis_pass") {
+                hasValidTrial = true
+                break
+            }
+        }
+        if (!hasValidTrial) missingGates.put("trials[frames>0,clock=analysis_pass]")
+        for (i in 0 until recArr.length()) {
+            val r = recArr.optJSONObject(i) ?: continue
+            if (!r.has("drain_ms") || !r.has("encode_error_count")) {
+                missingGates.put("recordings[drain_ms,encode_error_count]")
+                break
+            }
+        }
+        val bundleComplete = missingGates.length() == 0
+        val jsPayloadBytes = extraJsPayload.toByteArray(Charsets.UTF_8).size
+        val jsPayloadStatus = if (extraJsPayload.isBlank()) "empty" else "merged"
+
         return JSONObject().apply {
+            put("schema", "meganevra.phase0/1")
             put("app_version", APP_VERSION)
+            put("version_code", APP_VERSION_CODE)
             put("timestamp_utc_ms", System.currentTimeMillis())
-            put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
-            put("android_sdk", Build.VERSION.SDK_INT)
+            put("device", JSONObject().apply {
+                put("manufacturer", Build.MANUFACTURER)
+                put("model", Build.MODEL)
+                put("soc", socName)
+                put("android_sdk", Build.VERSION.SDK_INT)
+                put("allowed_phase0_target", allowedDev)
+            })
+            put("export", JSONObject().apply {
+                put("js_payload_status", jsPayloadStatus)
+                put("js_payload_bytes", jsPayloadBytes)
+                put("bundle_complete", bundleComplete)
+                put("missing_gates", missingGates)
+            })
+            put("trials", trialsArr)
+            put("window_samples", winArr)
+            put("recordings", recArr)
             put("silicon_and_thermal", HardwareSiliconProfiler.getSiliconTelemetryJson(this@MainActivity, isHardOfflineMode()))
             put("security_hardening_state", securityState)
             put("security_audit_log", OfflineSecurityPolicy.getAuditLogJsonArray())
@@ -319,6 +366,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setOnClickListener {
                 recordNativeUiEvent("native_topbar", "navigate", "btn3d", "dragonfly_fov_3d.html")
                 recordDebugTrace("Navigation", "show_3d_fov", "dragonfly_fov_3d.html")
+                activeTabId = "3d_fov_html"
                 nativeHwLogger.setVisible(false)
                 nativeCameraPanoView.setVisible(false)
                 nativeTuningView.setVisible(false)
@@ -349,6 +397,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 recordDebugTrace("Navigation", "show_native_cam_pano", "NativeCameraPanoView")
                 val wasWeb = releaseWebViewCamera()
                 webView.visibility = View.GONE
+                activeTabId = "c_core_cam"
                 nativeHwLogger.setVisible(false)
                 nativeTuningView.setVisible(false)
                 if (wasWeb) {
@@ -366,6 +415,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 recordDebugTrace("Navigation", "show_native_tuning", "NativeTuningView")
                 releaseWebViewCamera()
                 webView.visibility = View.GONE
+                activeTabId = "tuning"
                 nativeHwLogger.setVisible(false)
                 nativeCameraPanoView.setVisible(false)
                 nativeTuningView.setVisible(true)
@@ -379,6 +429,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 recordDebugTrace("Navigation", "show_native_hw_logger", "NativeHwTestLogger")
                 releaseWebViewCamera()
                 webView.visibility = View.GONE
+                activeTabId = "hw_test"
                 nativeCameraPanoView.setVisible(false)
                 nativeTuningView.setVisible(false)
                 nativeHwLogger.setVisible(true)
@@ -499,7 +550,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             onPushGitHub = { json -> uploadToGitHub("meganevra_hw_${System.currentTimeMillis()}.json", json) },
             onSendDrive = { json -> saveAndShareJson("meganevra_hw_${System.currentTimeMillis()}.json", json, true) },
             onExportDebug = { exportDebugBundle("") },
-            onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) }
+            onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) },
+            getModulesMask = { nativeGetDetectorModules() },
+            getRotAccCounts = { rotCount to accCount },
+            onExportDebugBundle = { exportDebugBundle() }
         )
         nativeCameraPanoView = NativeCameraPanoView(
             context = this,
@@ -536,7 +590,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                 }
             },
-            onSpeakAssist = { msg -> assistSpeaker.speakRateLimited(msg) },
+            onSpeakAssist = { msg -> assistSpeaker.speakRateLimited(msg, tabId = activeTabId) },
             onNightModeChanged = { night -> applyGlobalNightTheme(night) },
             onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) }
         )
@@ -849,9 +903,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun exportDebugBundle(extraJsPayload: String = "") {
-        recordDebugTrace("DebugExport", "export_bundle_triggered", "jsPayloadLen=${extraJsPayload.length}")
+        val status = if (extraJsPayload.isBlank()) "empty" else "merged"
+        recordDebugTrace("DebugExport", "export_bundle_triggered", "js_payload_status=$status,jsPayloadLen=${extraJsPayload.length}")
         val obj = buildDebugBundleJson(extraJsPayload)
-        saveAndShareJson("meganevra_v251_debug_${System.currentTimeMillis()}.json", obj.toString(2), false)
+        val expObj = obj.optJSONObject("export")
+        val complete = expObj?.optBoolean("bundle_complete", false) ?: false
+        if (!complete) {
+            val missing = expObj?.optJSONArray("missing_gates")?.toString() ?: "unknown"
+            Toast.makeText(this, getString(R.string.qa_toast_incomplete, missing), Toast.LENGTH_LONG).show()
+        }
+        saveAndShareJson("meganevra_v${APP_VERSION_CODE}_debug_${System.currentTimeMillis()}.json", obj.toString(2), false)
     }
 
     private fun writeLogFile(filename: String, jsonContent: String): File {

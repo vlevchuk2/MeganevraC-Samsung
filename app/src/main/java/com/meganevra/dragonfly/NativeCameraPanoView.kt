@@ -15,7 +15,11 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.media.MediaExtractor
 import android.media.MediaMuxer
+import android.widget.ArrayAdapter
+import android.widget.Spinner
+import org.json.JSONArray
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.Surface
@@ -88,7 +92,10 @@ class NativeCameraPanoView(
     private val onToggleVoice: () -> Boolean,
     private val onSpeakAssist: (String) -> Unit,
     private val onNightModeChanged: (Boolean) -> Unit,
-    private val onLogTrace: (tag: String, action: String, detail: String) -> Unit
+    private val onLogTrace: (tag: String, action: String, detail: String) -> Unit,
+    private val getModulesMask: () -> Int = { 0x07 },
+    private val getRotAccCounts: () -> Pair<Int, Int> = { 0 to 0 },
+    private val onExportDebugBundle: () -> Unit = {}
 ) {
 
     val rootView: FrameLayout
@@ -126,6 +133,62 @@ class NativeCameraPanoView(
     private var videoTrackIndex = -1
     private var videoMuxerStarted = false
     private var videoStartNs = 0L
+    private var recCodedW = 0
+    private var recCodedH = 0
+    private var recEncodeErrors = 0
+    private var recLastEncodeError = ""
+    private var recModulesSnapshot = JSONObject()
+    private var recThermalSnapshot = "NONE"
+
+    private var currentModeIndex = 1
+    private var currentPreviewW = 360
+    private var currentPreviewH = 640
+    private val analysisW = 240
+    private val analysisH = 150
+    private var lastAnalysisNs = 0L
+
+    private val qaLock = Any()
+    private val trialsLog = mutableListOf<JSONObject>()
+    private val windowSamplesLog = mutableListOf<JSONObject>()
+    private val recordingsLog = mutableListOf<JSONObject>()
+
+    private var activeTrialId: String? = null
+    private var trialStartUtcMs = 0L
+    private var trialRotStart = 0
+    private var trialAccStart = 0
+    private var trialFrames = 0
+    private var trialFfiHoldFrames = 0
+    private var trialSNonzeroFrames = 0
+    private var trialLNonzeroFrames = 0
+    private var trialPitchMin = 0f
+    private var trialPitchMax = 0f
+    private var trialFpsSum = 0.0
+    private var trialFpsCount = 0
+    private var trialMinFps = 0.0
+    private var trialModeIndex = 1
+    private var trialPreviewW = 360
+    private var trialPreviewH = 640
+    private var trialModules = JSONObject()
+
+    private var winFrames = 0
+    private var winSMax = 0
+    private var winLMax = 0
+    private var winFfiHold = 0
+    private var winPitchLast = 0f
+    private var winFpsSum = 0.0
+    private var winFpsCount = 0
+
+    private lateinit var spnQaTrial: Spinner
+    private lateinit var btnQaToggle: Button
+    private lateinit var btnQaExport: Button
+    private lateinit var tvQaStatus: TextView
+    private val qaTrialIds = arrayOf(
+        "static_ffi_mode0", "static_ffi_mode1", "static_ffi_mode2",
+        "stmd_mode0", "stmd_mode1",
+        "tilt_fallback", "tab_isolation",
+        "lgmd_pan", "lgmd_loom",
+        "record_240x150", "record_480x800"
+    )
     private var videoOutFile: File? = null
     private var videoRecW = 0
     private var videoRecH = 0
@@ -349,6 +412,70 @@ class NativeCameraPanoView(
         strobeRow.addView(tvStrobeHz)
         strobeRow.addView(sbStrobeHz)
         bottomPanel.addView(strobeRow)
+
+        val qaRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(2), 0, px(4))
+        }
+        spnQaTrial = Spinner(context).apply {
+            val adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, qaTrialIds).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            this.adapter = adapter
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
+        }
+        btnQaToggle = Button(context).apply {
+            text = context.getString(R.string.qa_btn_start)
+            textSize = 10f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setPadding(px(6), px(4), px(6), px(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0284c7"))
+                cornerRadius = px(8).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply {
+                marginStart = px(4)
+            }
+            setOnClickListener {
+                val running = synchronized(qaLock) { activeTrialId != null }
+                if (running) {
+                    stopPhase0Trial()
+                } else {
+                    val sel = spnQaTrial.selectedItem?.toString() ?: "static_ffi_mode0"
+                    startPhase0Trial(sel)
+                }
+            }
+        }
+        btnQaExport = Button(context).apply {
+            text = context.getString(R.string.qa_btn_export)
+            textSize = 10f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#020617"))
+            setPadding(px(6), px(4), px(6), px(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#34d399"))
+                cornerRadius = px(8).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply {
+                marginStart = px(4)
+            }
+            setOnClickListener { onExportDebugBundle() }
+        }
+        qaRow.addView(spnQaTrial)
+        qaRow.addView(btnQaToggle)
+        qaRow.addView(btnQaExport)
+        bottomPanel.addView(qaRow)
+
+        tvQaStatus = TextView(context).apply {
+            text = context.getString(R.string.qa_status_idle, qaTrialIds[0])
+            setTextColor(Color.parseColor("#7dd3fc"))
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, 0, px(2))
+        }
+        bottomPanel.addView(tvQaStatus)
 
         val btnRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -723,6 +850,13 @@ class NativeCameraPanoView(
             2 -> 480 to 800
             else -> 360 to 640
         }
+        val changed = (currentModeIndex != preset || currentPreviewW != tw || currentPreviewH != th)
+        currentModeIndex = preset
+        currentPreviewW = tw
+        currentPreviewH = th
+        if (changed) {
+            onLogTrace("NativeCameraX", "resolution_changed", "mode_index=$preset,preview=${tw}x${th},analysis=${analysisW}x${analysisH}")
+        }
         synchronized(camBitmapLock) {
             if (camBitmap.width != tw || camBitmap.height != th) {
                 camBitmap = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
@@ -877,9 +1011,18 @@ class NativeCameraPanoView(
                 }
             }
 
+            val nowNs = System.nanoTime()
+            val instFps = if (lastAnalysisNs > 0L) {
+                val dt = (nowNs - lastAnalysisNs) / 1_000_000_000.0
+                if (dt > 0.001) (1.0 / dt).coerceIn(1.0, 240.0) else 0.0
+            } else 0.0
+            lastAnalysisNs = nowNs
+
             val ffiHold = res[0] == 1
             val stmdCnt = res[1]
             val lgmdCnt = res[2]
+
+            recordAnalysisSample(ffiHold, stmdCnt, lgmdCnt, pitch, instFps)
 
             if (chkVoiceTts.isChecked && lgmdCnt > 0) {
                 onSpeakAssist("Увага, швидке зближення попереду")
@@ -941,6 +1084,12 @@ class NativeCameraPanoView(
                 videoOutFile = outFile
                 videoRecW = w
                 videoRecH = h
+                recCodedW = 0
+                recCodedH = 0
+                recEncodeErrors = 0
+                recLastEncodeError = ""
+                recModulesSnapshot = getActiveModulesJson()
+                recThermalSnapshot = HardwareSiliconProfiler.getCurrentThermalStatusName(context)
                 videoTrackIndex = -1
                 videoMuxerStarted = false
                 videoStartNs = System.nanoTime()
@@ -980,7 +1129,10 @@ class NativeCameraPanoView(
                 continue
             } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 if (!videoMuxerStarted) {
-                    videoTrackIndex = muxer.addTrack(codec.outputFormat)
+                    val outFmt = codec.outputFormat
+                    if (outFmt.containsKey(MediaFormat.KEY_WIDTH)) recCodedW = outFmt.getInteger(MediaFormat.KEY_WIDTH)
+                    if (outFmt.containsKey(MediaFormat.KEY_HEIGHT)) recCodedH = outFmt.getInteger(MediaFormat.KEY_HEIGHT)
+                    videoTrackIndex = muxer.addTrack(outFmt)
                     muxer.start()
                     videoMuxerStarted = true
                 }
@@ -1069,21 +1221,42 @@ class NativeCameraPanoView(
                     surf.unlockCanvasAndPost(canvas)
                 }
                 drainVideoEncoderLocked(false)
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                recEncodeErrors++
+                recLastEncodeError = e.message ?: "encode_error"
+                onLogTrace("NativeVideoRec", "encode_error", recLastEncodeError)
+            }
         }
     }
 
     private fun stopProcessedVideoRecording() {
+        val stopTapUtcMs = System.currentTimeMillis()
         var outFile: File? = null
         var w = 0
         var h = 0
+        var cW = 0
+        var cH = 0
+        var errCnt = 0
+        var lastErr = ""
+        var modsSnap = JSONObject()
+        var thermSnap = "NONE"
         synchronized(videoRecLock) {
             if (!videoRecording) return
             videoRecording = false
             outFile = videoOutFile
             w = videoRecW
             h = videoRecH
-            try { drainVideoEncoderLocked(true) } catch (_: Exception) {}
+            try { drainVideoEncoderLocked(true) } catch (e: Exception) {
+                recEncodeErrors++
+                recLastEncodeError = e.message ?: "drain_error"
+                onLogTrace("NativeVideoRec", "encode_error", recLastEncodeError)
+            }
+            cW = if (recCodedW > 0) recCodedW else w
+            cH = if (recCodedH > 0) recCodedH else h
+            errCnt = recEncodeErrors
+            lastErr = recLastEncodeError
+            modsSnap = recModulesSnapshot
+            thermSnap = HardwareSiliconProfiler.getCurrentThermalStatusName(context)
             try { videoCodec?.stop() } catch (_: Exception) {}
             try { videoCodec?.release() } catch (_: Exception) {}
             try { if (videoMuxerStarted) videoMuxer?.stop() } catch (_: Exception) {}
@@ -1120,8 +1293,29 @@ class NativeCameraPanoView(
                 }
                 val durMs = (System.nanoTime() - videoStartNs) / 1_000_000L
                 val sz = f.length()
+                val decodeOk = verifyMp4Decodable(f)
+                val savedUtcMs = System.currentTimeMillis()
+                val drainMs = (savedUtcMs - stopTapUtcMs).coerceAtLeast(0L)
                 f.delete()
-                onLogTrace("NativeVideoRec", "saved_mp4", "${f.name},${sz}B,${durMs}ms")
+                val recObj = JSONObject().apply {
+                    put("file", f.name)
+                    put("preview_w", w)
+                    put("preview_h", h)
+                    put("coded_w", cW)
+                    put("coded_h", cH)
+                    put("bytes", sz)
+                    put("dur_ms", durMs)
+                    put("stop_tap_utc_ms", stopTapUtcMs)
+                    put("saved_utc_ms", savedUtcMs)
+                    put("drain_ms", drainMs)
+                    put("encode_error_count", errCnt)
+                    put("last_encode_error", lastErr)
+                    put("decode_ok", decodeOk)
+                    put("thermal_status", thermSnap)
+                    put("modules", modsSnap)
+                }
+                synchronized(qaLock) { recordingsLog.add(recObj) }
+                onLogTrace("NativeVideoRec", "saved_mp4", "${f.name},${sz}B,${durMs}ms,drain=${drainMs}ms,coded=${cW}x${cH},decode_ok=$decodeOk,err=$errCnt")
             } catch (e: Exception) {
                 rootView.post {
                     Toast.makeText(context, context.getString(R.string.cam_toast_video_err, e.message ?: "err"), Toast.LENGTH_SHORT).show()
@@ -1248,5 +1442,236 @@ class NativeCameraPanoView(
                 canvas.drawText("LGMD LOOM", l + 4f, (t + ch + 24f).coerceAtMost(dst.bottom - 8f), lgmdTxtPaint)
             }
         }
+    }
+
+    private fun verifyMp4Decodable(file: File): Boolean {
+        val ext = MediaExtractor()
+        return try {
+            ext.setDataSource(file.absolutePath)
+            var hasVideo = false
+            for (i in 0 until ext.trackCount) {
+                val fmt = ext.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) {
+                    ext.selectTrack(i)
+                    hasVideo = ext.sampleTime >= 0L
+                    break
+                }
+            }
+            hasVideo
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { ext.release() } catch (_: Exception) {}
+        }
+    }
+
+    fun getActiveModulesJson(): JSONObject {
+        val mask = getModulesMask()
+        return JSONObject().apply {
+            put("LPTC", chkLptcFfi.isChecked)
+            put("FFI", chkLptcFfi.isChecked)
+            put("STMD", (mask and 1) != 0)
+            put("MOD_ESTMD_ONOFF", (mask and 1) != 0)
+            put("MOD_FINE_GRID_24X16", (mask and 2) != 0)
+            put("MOD_LGMD_BILATERAL", (mask and 4) != 0)
+            put("MOD_LGMD_BIOPHYS", (mask and 8) != 0)
+        }
+    }
+
+    fun startPhase0Trial(trialId: String) {
+        val (rotNow, accNow) = getRotAccCounts()
+        val nowMs = System.currentTimeMillis()
+        val mods = getActiveModulesJson()
+        val allowed = HardwareSiliconProfiler.isAllowedPhase0Device()
+        onLogTrace("Phase0QA", "device_gate", if (allowed) "PASS" else "NOT-RUN")
+        synchronized(qaLock) {
+            activeTrialId = trialId
+            trialStartUtcMs = nowMs
+            trialRotStart = rotNow
+            trialAccStart = accNow
+            trialFrames = 0
+            trialFfiHoldFrames = 0
+            trialSNonzeroFrames = 0
+            trialLNonzeroFrames = 0
+            trialPitchMin = latestPitch
+            trialPitchMax = latestPitch
+            trialFpsSum = 0.0
+            trialFpsCount = 0
+            trialMinFps = 0.0
+            trialModeIndex = currentModeIndex
+            trialPreviewW = currentPreviewW
+            trialPreviewH = currentPreviewH
+            trialModules = mods
+            winFrames = 0
+            winSMax = 0
+            winLMax = 0
+            winFfiHold = 0
+            winPitchLast = latestPitch
+            winFpsSum = 0.0
+            winFpsCount = 0
+        }
+        onLogTrace("Phase0QA", "trial_begin", "id=$trialId,mode_index=$currentModeIndex,preview=${currentPreviewW}x${currentPreviewH},analysis=${analysisW}x${analysisH}")
+        rootView.post {
+            btnQaToggle.text = context.getString(R.string.qa_btn_stop)
+            (btnQaToggle.background as? GradientDrawable)?.setColor(Color.parseColor("#dc2626"))
+            tvQaStatus.text = context.getString(R.string.qa_status_running, trialId, 0)
+        }
+    }
+
+    fun stopPhase0Trial() {
+        val (rotEnd, _) = getRotAccCounts()
+        val endMs = System.currentTimeMillis()
+        val thermal = HardwareSiliconProfiler.getCurrentThermalStatusName(context)
+        val obj: JSONObject?
+        val tId: String
+        val outcomeStr: String
+        synchronized(qaLock) {
+            val id = activeTrialId ?: return
+            tId = id
+            activeTrialId = null
+            if (winFrames > 0) {
+                val avgWinFps = if (winFpsCount > 0) winFpsSum / winFpsCount else 0.0
+                windowSamplesLog.add(JSONObject().apply {
+                    put("t_end_utc_ms", endMs)
+                    put("trial_id", id)
+                    put("analysis_w", analysisW)
+                    put("analysis_h", analysisH)
+                    put("s_max", winSMax)
+                    put("l_max", winLMax)
+                    put("ffi_hold_frames", winFfiHold)
+                    put("pitch_deg", java.lang.String.format(java.util.Locale.US, "%.2f", winPitchLast).toDouble())
+                    put("fps", java.lang.String.format(java.util.Locale.US, "%.2f", avgWinFps).toDouble())
+                    put("thermal_status", thermal)
+                })
+                if (windowSamplesLog.size > 600) windowSamplesLog.removeAt(0)
+                winFrames = 0
+            }
+            val avgFps = if (trialFpsCount > 0) trialFpsSum / trialFpsCount else 0.0
+            val minFps = if (trialFpsCount > 0) trialMinFps else 0.0
+            val rotDelta = rotEnd - trialRotStart
+            val allowedDev = HardwareSiliconProfiler.isAllowedPhase0Device()
+            outcomeStr = when {
+                !allowedDev -> "NOT-RUN"
+                trialFrames <= 0 && !id.startsWith("record_") -> "NOT-RUN"
+                id.startsWith("static_ffi") -> if (trialFrames >= 100 && trialFfiHoldFrames == 0 && trialSNonzeroFrames == 0) "PASS" else "FAIL"
+                id.startsWith("stmd_") -> if (trialSNonzeroFrames * 10 >= 8 * trialFrames) "PASS" else "FAIL"
+                id == "tilt_fallback" -> if (rotDelta > 0) "NOT-RUN" else if ((trialPitchMax - trialPitchMin) >= 50f) "PASS" else "FAIL"
+                id == "lgmd_pan" -> if (trialLNonzeroFrames == 0 && thermal == "NONE") "PASS" else "FAIL"
+                id == "lgmd_loom" -> if (trialLNonzeroFrames >= 1 && thermal == "NONE") "PASS" else "FAIL"
+                else -> "RECORDED"
+            }
+            obj = JSONObject().apply {
+                put("id", id)
+                put("mode_index", trialModeIndex)
+                put("preview_w", trialPreviewW)
+                put("preview_h", trialPreviewH)
+                put("analysis_w", analysisW)
+                put("analysis_h", analysisH)
+                put("modules", trialModules)
+                put("t_start_utc_ms", trialStartUtcMs)
+                put("t_end_utc_ms", endMs)
+                put("rot_events_start", trialRotStart)
+                put("rot_events_end", rotEnd)
+                put("pitch_deg_min", java.lang.String.format(java.util.Locale.US, "%.2f", trialPitchMin).toDouble())
+                put("pitch_deg_max", java.lang.String.format(java.util.Locale.US, "%.2f", trialPitchMax).toDouble())
+                put("thermal_status", thermal)
+                put("frames", trialFrames)
+                put("ffi_hold_frames", trialFfiHoldFrames)
+                put("s_nonzero_frames", trialSNonzeroFrames)
+                put("l_nonzero_frames", trialLNonzeroFrames)
+                put("avg_fps", java.lang.String.format(java.util.Locale.US, "%.2f", avgFps).toDouble())
+                put("min_fps", java.lang.String.format(java.util.Locale.US, "%.2f", minFps).toDouble())
+                put("clock", "analysis_pass")
+                put("outcome", outcomeStr)
+            }
+            trialsLog.add(obj)
+        }
+        onLogTrace("Phase0QA", "trial_end", "id=$tId,outcome=$outcomeStr,frames=$trialFrames")
+        rootView.post {
+            btnQaToggle.text = context.getString(R.string.qa_btn_start)
+            (btnQaToggle.background as? GradientDrawable)?.setColor(Color.parseColor("#0284c7"))
+            tvQaStatus.text = context.getString(R.string.qa_status_done, tId, outcomeStr)
+        }
+    }
+
+    private fun recordAnalysisSample(ffiHold: Boolean, stmdCnt: Int, lgmdCnt: Int, pitchDeg: Float, instFps: Double) {
+        val nowMs = System.currentTimeMillis()
+        val thermal = HardwareSiliconProfiler.getCurrentThermalStatusName(context)
+        var postFrames = -1
+        var postTrialId = ""
+        synchronized(qaLock) {
+            val tId = activeTrialId ?: "unspecified"
+            if (activeTrialId != null) {
+                if (trialFrames == 0) {
+                    trialPitchMin = pitchDeg
+                    trialPitchMax = pitchDeg
+                } else {
+                    if (pitchDeg < trialPitchMin) trialPitchMin = pitchDeg
+                    if (pitchDeg > trialPitchMax) trialPitchMax = pitchDeg
+                }
+                trialFrames++
+                if (ffiHold) trialFfiHoldFrames++
+                if (stmdCnt > 0) trialSNonzeroFrames++
+                if (lgmdCnt > 0) trialLNonzeroFrames++
+                if (instFps > 0.0) {
+                    trialFpsSum += instFps
+                    trialFpsCount++
+                    if (trialMinFps == 0.0 || instFps < trialMinFps) trialMinFps = instFps
+                }
+                if (trialFrames % 15 == 0) {
+                    postFrames = trialFrames
+                    postTrialId = tId
+                }
+            }
+            winFrames++
+            if (stmdCnt > winSMax) winSMax = stmdCnt
+            if (lgmdCnt > winLMax) winLMax = lgmdCnt
+            if (ffiHold) winFfiHold++
+            winPitchLast = pitchDeg
+            if (instFps > 0.0) {
+                winFpsSum += instFps
+                winFpsCount++
+            }
+            if (winFrames >= 10) {
+                val avgWinFps = if (winFpsCount > 0) winFpsSum / winFpsCount else 0.0
+                windowSamplesLog.add(JSONObject().apply {
+                    put("t_end_utc_ms", nowMs)
+                    put("trial_id", tId)
+                    put("analysis_w", analysisW)
+                    put("analysis_h", analysisH)
+                    put("s_max", winSMax)
+                    put("l_max", winLMax)
+                    put("ffi_hold_frames", winFfiHold)
+                    put("pitch_deg", java.lang.String.format(java.util.Locale.US, "%.2f", winPitchLast).toDouble())
+                    put("fps", java.lang.String.format(java.util.Locale.US, "%.2f", avgWinFps).toDouble())
+                    put("thermal_status", thermal)
+                })
+                if (windowSamplesLog.size > 600) windowSamplesLog.removeAt(0)
+                winFrames = 0
+                winSMax = 0
+                winLMax = 0
+                winFfiHold = 0
+                winFpsSum = 0.0
+                winFpsCount = 0
+            }
+        }
+        if (postFrames > 0) {
+            rootView.post {
+                tvQaStatus.text = context.getString(R.string.qa_status_running, postTrialId, postFrames)
+            }
+        }
+    }
+
+    fun getPhase0TrialsJson(): JSONArray = synchronized(qaLock) {
+        JSONArray().apply { trialsLog.forEach { put(it) } }
+    }
+
+    fun getPhase0WindowSamplesJson(): JSONArray = synchronized(qaLock) {
+        JSONArray().apply { windowSamplesLog.forEach { put(it) } }
+    }
+
+    fun getPhase0RecordingsJson(): JSONArray = synchronized(qaLock) {
+        JSONArray().apply { recordingsLog.forEach { put(it) } }
     }
 }

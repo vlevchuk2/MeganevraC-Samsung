@@ -48,7 +48,7 @@
     <string name="video_preset_raw_hd">Raw HD</string>
 
     <!-- Fine-Tune Video Params (0..7) -->
-    <string name="vparam_res_preset">Роздільність (0:240p 1:360x640 2:480x800)</string>
+    <string name="vparam_res_preset">Роздільність прев'ю (0:240x150 1:360x640 2:480x800)</string>
     <string name="vparam_mosaic_step">Крок мозаїки (1=макс чіткість)</string>
     <string name="vparam_grid_alpha">Сітка оматидіїв (Legacy Grid)</string>
     <string name="vparam_dorsal_tint">Спектральний тонер (Дорсальний УФ)</string>
@@ -71,4 +71,11 @@
     <string name="cam_toast_video_saved">Відео (%1$dx%2$d): Downloads/MeganevraLogs/%3$s</string>
     <string name="cam_toast_video_err">Помилка запису відео: %1$s</string>
     <string name="cam_status_video_rec">REC %1$dx%2$d (оброблене відео + оверлеї)...</string>
+    <string name="qa_btn_start">Старт Тест</string>
+    <string name="qa_btn_stop">Стоп Тест</string>
+    <string name="qa_btn_export">Експорт Phase 0 JSON</string>
+    <string name="qa_status_idle">QA: %1$s (готово)</string>
+    <string name="qa_status_running">QA: %1$s • %2$d кадрів</string>
+    <string name="qa_status_done">QA: %1$s → %2$s</string>
+    <string name="qa_toast_incomplete">Неповний Phase 0 звіт: %1$s</string>
 </resources>

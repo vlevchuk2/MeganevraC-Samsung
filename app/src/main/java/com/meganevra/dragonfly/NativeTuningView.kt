@@ -303,7 +303,14 @@ class NativeTuningView(
                     currentModulesMask = if (checked) (currentModulesMask or bit) else (currentModulesMask and bit.inv())
                     setModulesNative(currentModulesMask)
                     onPersistModules(currentModulesMask)
-                    onLogTrace("NativeTuning", "module_bit_$bit", checked.toString())
+                    val modName = when (bit) {
+                        1 -> "MOD_ESTMD_ONOFF"
+                        2 -> "MOD_FINE_GRID_24X16"
+                        4 -> "MOD_LGMD_BILATERAL"
+                        8 -> "MOD_LGMD_BIOPHYS"
+                        else -> "MOD_BIT_$bit"
+                    }
+                    onLogTrace("NativeTuning", "module_toggled", "$modName=$checked")
                 }
             }
             moduleCheckBoxes.add(bit to cb)
@@ -448,7 +455,17 @@ class NativeTuningView(
 
                     override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                        onLogTrace("NativeTuning", "param_${spec.idx}", formatVal(backing[spec.idx], spec))
+                        if (spec.titleRes == R.string.vparam_res_preset) {
+                            val modeIdx = backing[spec.idx].roundToInt().coerceIn(0, 2)
+                            val (pw, ph) = when (modeIdx) {
+                                0 -> 240 to 150
+                                2 -> 480 to 800
+                                else -> 360 to 640
+                            }
+                            onLogTrace("NativeTuning", "resolution_changed", "mode_index=$modeIdx,preview=${pw}x${ph},analysis=240x150")
+                        } else {
+                            onLogTrace("NativeTuning", "param_${spec.idx}", formatVal(backing[spec.idx], spec))
+                        }
                     }
                 })
             }

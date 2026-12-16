@@ -45,7 +45,7 @@ class OfflineAssistSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun speakRateLimited(rawText: String, minIntervalMs: Long = 2800L): Boolean {
+    fun speakRateLimited(rawText: String, minIntervalMs: Long = 2800L, tabId: String = "unknown"): Boolean {
         val now = System.currentTimeMillis()
         if (!isReady || now - lastSpokenAtMs < minIntervalMs) return false
         val clean = OfflineSecurityPolicy.sanitizePromptOrText(rawText, 180)
@@ -56,7 +56,7 @@ class OfflineAssistSpeaker(context: Context) : TextToSpeech.OnInitListener {
             putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false")
         }
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "meganevra_assist_${now}")
-        OfflineSecurityPolicy.recordAudit("tts_assist_spoken", clean)
+        OfflineSecurityPolicy.recordAudit("tts_assist_spoken", "tab_id=$tabId," + clean)
         return true
     }
 

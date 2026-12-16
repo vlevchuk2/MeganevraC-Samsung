@@ -27,6 +27,20 @@ object HardwareSiliconProfiler {
         }
     }
 
+    fun getCurrentThermalStatusName(context: Context): String {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return thermalStatusName(powerManager.currentThermalStatus)
+    }
+
+    fun getSocName(): String = Build.SOC_MODEL.ifBlank { Build.HARDWARE }
+
+    fun isAllowedPhase0Device(): Boolean {
+        val model = Build.MODEL
+        val soc = getSocName()
+        return (model == "SM-A075F" && soc == "MT6789") ||
+               (model == "SM-A336B" && soc == "s5e8825")
+    }
+
     fun setSustainedPerformance(window: Window, enabled: Boolean) {
         try {
             window.setSustainedPerformanceMode(enabled)
