@@ -48,7 +48,7 @@
     <string name="video_preset_raw_hd">Raw HD</string>
 
     <!-- Fine-Tune Video Params (0..7) -->
-    <string name="vparam_res_preset">Роздільність прев'ю (0:240x150 1:360x640 2:480x800)</string>
+    <string name="vparam_res_preset">Роздільність прев\'ю (0:240x150 1:360x640 2:480x800)</string>
     <string name="vparam_mosaic_step">Крок мозаїки (1=макс чіткість)</string>
     <string name="vparam_grid_alpha">Сітка оматидіїв (Legacy Grid)</string>
     <string name="vparam_dorsal_tint">Спектральний тонер (Дорсальний УФ)</string>
