@@ -550,10 +550,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             onPushGitHub = { json -> uploadToGitHub("meganevra_hw_${System.currentTimeMillis()}.json", json) },
             onSendDrive = { json -> saveAndShareJson("meganevra_hw_${System.currentTimeMillis()}.json", json, true) },
             onExportDebug = { exportDebugBundle("") },
-            onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) },
-            getModulesMask = { nativeGetDetectorModules() },
-            getRotAccCounts = { rotCount to accCount },
-            onExportDebugBundle = { exportDebugBundle() }
+            onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) }
         )
         nativeCameraPanoView = NativeCameraPanoView(
             context = this,
@@ -592,7 +589,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             },
             onSpeakAssist = { msg -> assistSpeaker.speakRateLimited(msg, tabId = activeTabId) },
             onNightModeChanged = { night -> applyGlobalNightTheme(night) },
-            onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) }
+            onLogTrace = { tag, act, det -> recordDebugTrace(tag, act, det) },
+            getModulesMask = { nativeGetDetectorModules() },
+            getRotAccCounts = { rotCount to accCount },
+            onExportDebugBundle = { exportDebugBundle() }
         )
         prefs.getString("detector_params_v1", null)?.let { csv ->
             val parsed = csv.split(',').mapNotNull { it.toFloatOrNull() }
