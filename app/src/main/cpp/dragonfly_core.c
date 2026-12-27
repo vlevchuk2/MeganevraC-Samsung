@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define GRID_COLS 12
 #define GRID_ROWS 8
@@ -137,6 +138,8 @@ static float CACHE_ALIGN64 g_bio_i_prev2[GRID_MAX_SIZE] = {0};
 static float CACHE_ALIGN64 g_bio_s[GRID_MAX_SIZE] = {0};
 static uint8_t CACHE_ALIGN64 g_bio_refrac[GRID_MAX_SIZE] = {0};
 static float g_bio_ffi_prev = 0.0f;
+static int64_t g_bio_last_mono_ns = 0;
+static float g_bio_last_dt_ms = 33.0f;
 static CamLutCache g_cam_lut_cache = {0};
 static CamLutCache g_motion_lut_cache = {0};
 static CamLutCache g_pano_lut_cache = {0};
@@ -348,7 +351,17 @@ static void process_motion_grid_locked(
     int32_t lgmdCount = 0;
 
     if (useLgmd && modLgmdBiophys) {
-        const float dtMs = 33.0f;
+        struct timespec tsNow;
+        float dtMs = 33.0f;
+        if (clock_gettime(CLOCK_MONOTONIC, &tsNow) == 0) {
+            int64_t nowNs = (int64_t)tsNow.tv_sec * 1000000000LL + (int64_t)tsNow.tv_nsec;
+            if (g_bio_last_mono_ns > 0) {
+                float rawDt = (float)(nowNs - g_bio_last_mono_ns) * 1e-6f;
+                dtMs = clampf(rawDt, 8.0f, 100.0f);
+            }
+            g_bio_last_mono_ns = nowNs;
+        }
+        g_bio_last_dt_ms = dtMs;
         const float decayE = expf(-dtMs / 12.33f);
         const float decayI = expf(-dtMs / 55.00f);
         const float decayS = expf(-dtMs / 22.20f);
@@ -636,6 +649,8 @@ Java_com_meganevra_dragonfly_MainActivity_nativeResetMotionGrid(JNIEnv* env, job
     memset(g_bio_s, 0, sizeof(g_bio_s));
     memset(g_bio_refrac, 0, sizeof(g_bio_refrac));
     g_bio_ffi_prev = 0.0f;
+    g_bio_last_mono_ns = 0;
+    g_bio_last_dt_ms = 33.0f;
     g_prev_baseline = 0;
     g_cam_has_prev = 0;
     g_cam_prev_mean_luma = 128.0f;
@@ -737,7 +752,7 @@ Java_com_meganevra_dragonfly_MainActivity_nativeSetDetectorModules(
     (void)env; (void)thiz;
     pthread_mutex_lock(&g_state_lock);
     int32_t prevMask = g_detector_modules;
-    int32_t nextMask = (int32_t)(mask & 0x0F);
+    int32_t nextMask = (int32_t)(mask & 0x7F); // reserve bits 16(vSTMD-F), 32(AGC), 64(LPLC2)
     g_detector_modules = nextMask;
     if (((prevMask & MOD_FINE_GRID_24X16) != (nextMask & MOD_FINE_GRID_24X16)) || ((prevMask & MOD_LGMD_BIOPHYS) != (nextMask & MOD_LGMD_BIOPHYS))) {
         memset(g_bio_e, 0, sizeof(g_bio_e));
@@ -746,6 +761,8 @@ Java_com_meganevra_dragonfly_MainActivity_nativeSetDetectorModules(
         memset(g_bio_s, 0, sizeof(g_bio_s));
         memset(g_bio_refrac, 0, sizeof(g_bio_refrac));
         g_bio_ffi_prev = 0.0f;
+        g_bio_last_mono_ns = 0;
+        g_bio_last_dt_ms = 33.0f;
         memset(g_prev_hits, 0, sizeof(g_prev_hits));
         memset(g_lgmd_streak, 0, sizeof(g_lgmd_streak));
         g_prev_baseline = 0;
@@ -1142,7 +1159,10 @@ Java_com_meganevra_dragonfly_MainActivity_nativeProcessCameraYuv(
                     bool hit = false;
                     if (modEstmdOnOff) {
                         float corr = ((float)onV * (float)prevOffPtr[pIdx] + (float)offV * (float)prevOnPtr[pIdx]) * invDiffThresh;
-                        hit = (fabsf(sDiff) > diffThresh) || (fabsf(sDiff) > diffThresh * 0.75f && corr > diffThresh * 0.35f);
+                        float absDiff = fabsf(sDiff);
+                        // Require temporal polarity correlation to block single-frame uniform flicker bypass
+                        hit = (absDiff > diffThresh * 0.75f && corr > diffThresh * 0.30f) ||
+                              (absDiff > diffThresh * 1.65f && corr > diffThresh * 0.15f);
                     } else {
                         hit = fabsf(sDiff) > diffThresh;
                     }

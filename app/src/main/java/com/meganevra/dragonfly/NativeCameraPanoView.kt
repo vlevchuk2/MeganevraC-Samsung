@@ -162,6 +162,11 @@ class NativeCameraPanoView(
     private var trialLNonzeroFrames = 0
     private var trialPitchMin = 0f
     private var trialPitchMax = 0f
+    private var trialRollMin = 0f
+    private var trialRollMax = 0f
+    private var trialDtMsSum = 0.0
+    private var trialDtMsMax = 0.0
+    private var trialDtMsCount = 0
     private var trialFpsSum = 0.0
     private var trialFpsCount = 0
     private var trialMinFps = 0.0
@@ -175,6 +180,8 @@ class NativeCameraPanoView(
     private var winLMax = 0
     private var winFfiHold = 0
     private var winPitchLast = 0f
+    private var winRollLast = 0f
+    private var winDtMsLast = 0.0
     private var winFpsSum = 0.0
     private var winFpsCount = 0
 
@@ -187,6 +194,7 @@ class NativeCameraPanoView(
         "stmd_mode0", "stmd_mode1",
         "tilt_fallback", "tab_isolation",
         "lgmd_pan", "lgmd_loom",
+        "flicker_reject", "lgmd_biophys_fps_dip", "self_motion_pan",
         "record_240x150", "record_480x800"
     )
     private var videoOutFile: File? = null
@@ -1012,17 +1020,17 @@ class NativeCameraPanoView(
             }
 
             val nowNs = System.nanoTime()
-            val instFps = if (lastAnalysisNs > 0L) {
-                val dt = (nowNs - lastAnalysisNs) / 1_000_000_000.0
-                if (dt > 0.001) (1.0 / dt).coerceIn(1.0, 240.0) else 0.0
+            val dtMs = if (lastAnalysisNs > 0L) {
+                ((nowNs - lastAnalysisNs) / 1_000_000.0).coerceIn(1.0, 1000.0)
             } else 0.0
+            val instFps = if (dtMs > 1.0) (1000.0 / dtMs).coerceIn(1.0, 240.0) else 0.0
             lastAnalysisNs = nowNs
 
             val ffiHold = res[0] == 1
             val stmdCnt = res[1]
             val lgmdCnt = res[2]
 
-            recordAnalysisSample(ffiHold, stmdCnt, lgmdCnt, pitch, instFps)
+            recordAnalysisSample(ffiHold, stmdCnt, lgmdCnt, pitch, roll, dtMs, instFps)
 
             if (chkVoiceTts.isChecked && lgmdCnt > 0) {
                 onSpeakAssist("Увага, швидке зближення попереду")
@@ -1469,6 +1477,8 @@ class NativeCameraPanoView(
     fun getActiveModulesJson(): JSONObject {
         val mask = getModulesMask()
         return JSONObject().apply {
+            put("modules_mask", mask)
+            put("modules_mask_max", "0x7F")
             put("LPTC", chkLptcFfi.isChecked)
             put("FFI", chkLptcFfi.isChecked)
             put("STMD", (mask and 1) != 0)
@@ -1496,6 +1506,11 @@ class NativeCameraPanoView(
             trialLNonzeroFrames = 0
             trialPitchMin = latestPitch
             trialPitchMax = latestPitch
+            trialRollMin = latestRoll
+            trialRollMax = latestRoll
+            trialDtMsSum = 0.0
+            trialDtMsMax = 0.0
+            trialDtMsCount = 0
             trialFpsSum = 0.0
             trialFpsCount = 0
             trialMinFps = 0.0
@@ -1508,6 +1523,8 @@ class NativeCameraPanoView(
             winLMax = 0
             winFfiHold = 0
             winPitchLast = latestPitch
+            winRollLast = latestRoll
+            winDtMsLast = 0.0
             winFpsSum = 0.0
             winFpsCount = 0
         }
@@ -1520,7 +1537,7 @@ class NativeCameraPanoView(
     }
 
     fun stopPhase0Trial() {
-        val (rotEnd, _) = getRotAccCounts()
+        val (rotEnd, accEnd) = getRotAccCounts()
         val endMs = System.currentTimeMillis()
         val thermal = HardwareSiliconProfiler.getCurrentThermalStatusName(context)
         val obj: JSONObject?
@@ -1541,6 +1558,8 @@ class NativeCameraPanoView(
                     put("l_max", winLMax)
                     put("ffi_hold_frames", winFfiHold)
                     put("pitch_deg", java.lang.String.format(java.util.Locale.US, "%.2f", winPitchLast).toDouble())
+                    put("roll_deg", java.lang.String.format(java.util.Locale.US, "%.2f", winRollLast).toDouble())
+                    put("dt_ms", java.lang.String.format(java.util.Locale.US, "%.2f", winDtMsLast).toDouble())
                     put("fps", java.lang.String.format(java.util.Locale.US, "%.2f", avgWinFps).toDouble())
                     put("thermal_status", thermal)
                 })
@@ -1550,15 +1569,21 @@ class NativeCameraPanoView(
             val avgFps = if (trialFpsCount > 0) trialFpsSum / trialFpsCount else 0.0
             val minFps = if (trialFpsCount > 0) trialMinFps else 0.0
             val rotDelta = rotEnd - trialRotStart
+            val accDelta = accEnd - trialAccStart
+            val avgDtMs = if (trialDtMsCount > 0) trialDtMsSum / trialDtMsCount else 0.0
+            val ffiHoldRatio = if (trialFrames > 0) trialFfiHoldFrames.toDouble() / trialFrames.toDouble() else 0.0
             val allowedDev = HardwareSiliconProfiler.isAllowedPhase0Device()
             outcomeStr = when {
                 !allowedDev -> "NOT-RUN"
                 trialFrames <= 0 && !id.startsWith("record_") -> "NOT-RUN"
                 id.startsWith("static_ffi") -> if (trialFrames >= 100 && trialFfiHoldFrames == 0 && trialSNonzeroFrames == 0) "PASS" else "FAIL"
                 id.startsWith("stmd_") -> if (trialSNonzeroFrames * 10 >= 8 * trialFrames) "PASS" else "FAIL"
-                id == "tilt_fallback" -> if (rotDelta > 0) "NOT-RUN" else if ((trialPitchMax - trialPitchMin) >= 50f) "PASS" else "FAIL"
+                id == "tilt_fallback" -> if (rotDelta > 0) "NOT-RUN" else if (accDelta > 0 && (trialPitchMax - trialPitchMin) >= 50f) "PASS" else "FAIL"
                 id == "lgmd_pan" -> if (trialLNonzeroFrames == 0 && thermal == "NONE") "PASS" else "FAIL"
                 id == "lgmd_loom" -> if (trialLNonzeroFrames >= 1 && thermal == "NONE") "PASS" else "FAIL"
+                id == "flicker_reject" -> if (trialFrames >= 60 && trialSNonzeroFrames * 20 <= trialFrames) "PASS" else "FAIL"
+                id == "lgmd_biophys_fps_dip" -> if (trialLNonzeroFrames >= 1 && thermal == "NONE" && trialDtMsCount > 0) "PASS" else "FAIL"
+                id == "self_motion_pan" -> "RECORDED"
                 else -> "RECORDED"
             }
             obj = JSONObject().apply {
@@ -1573,13 +1598,22 @@ class NativeCameraPanoView(
                 put("t_end_utc_ms", endMs)
                 put("rot_events_start", trialRotStart)
                 put("rot_events_end", rotEnd)
+                put("rot_events_delta", rotDelta)
+                put("acc_events_start", trialAccStart)
+                put("acc_events_end", accEnd)
+                put("acc_events_delta", accDelta)
                 put("pitch_deg_min", java.lang.String.format(java.util.Locale.US, "%.2f", trialPitchMin).toDouble())
                 put("pitch_deg_max", java.lang.String.format(java.util.Locale.US, "%.2f", trialPitchMax).toDouble())
+                put("roll_deg_min", java.lang.String.format(java.util.Locale.US, "%.2f", trialRollMin).toDouble())
+                put("roll_deg_max", java.lang.String.format(java.util.Locale.US, "%.2f", trialRollMax).toDouble())
                 put("thermal_status", thermal)
                 put("frames", trialFrames)
                 put("ffi_hold_frames", trialFfiHoldFrames)
+                put("ffi_hold_ratio", java.lang.String.format(java.util.Locale.US, "%.4f", ffiHoldRatio).toDouble())
                 put("s_nonzero_frames", trialSNonzeroFrames)
                 put("l_nonzero_frames", trialLNonzeroFrames)
+                put("dt_ms_avg", java.lang.String.format(java.util.Locale.US, "%.2f", avgDtMs).toDouble())
+                put("dt_ms_max", java.lang.String.format(java.util.Locale.US, "%.2f", trialDtMsMax).toDouble())
                 put("avg_fps", java.lang.String.format(java.util.Locale.US, "%.2f", avgFps).toDouble())
                 put("min_fps", java.lang.String.format(java.util.Locale.US, "%.2f", minFps).toDouble())
                 put("clock", "analysis_pass")
@@ -1595,7 +1629,7 @@ class NativeCameraPanoView(
         }
     }
 
-    private fun recordAnalysisSample(ffiHold: Boolean, stmdCnt: Int, lgmdCnt: Int, pitchDeg: Float, instFps: Double) {
+    private fun recordAnalysisSample(ffiHold: Boolean, stmdCnt: Int, lgmdCnt: Int, pitchDeg: Float, rollDeg: Float, dtMs: Double, instFps: Double) {
         val nowMs = System.currentTimeMillis()
         val thermal = HardwareSiliconProfiler.getCurrentThermalStatusName(context)
         var postFrames = -1
@@ -1606,14 +1640,23 @@ class NativeCameraPanoView(
                 if (trialFrames == 0) {
                     trialPitchMin = pitchDeg
                     trialPitchMax = pitchDeg
+                    trialRollMin = rollDeg
+                    trialRollMax = rollDeg
                 } else {
                     if (pitchDeg < trialPitchMin) trialPitchMin = pitchDeg
                     if (pitchDeg > trialPitchMax) trialPitchMax = pitchDeg
+                    if (rollDeg < trialRollMin) trialRollMin = rollDeg
+                    if (rollDeg > trialRollMax) trialRollMax = rollDeg
                 }
                 trialFrames++
                 if (ffiHold) trialFfiHoldFrames++
                 if (stmdCnt > 0) trialSNonzeroFrames++
                 if (lgmdCnt > 0) trialLNonzeroFrames++
+                if (dtMs > 0.0) {
+                    trialDtMsSum += dtMs
+                    trialDtMsCount++
+                    if (dtMs > trialDtMsMax) trialDtMsMax = dtMs
+                }
                 if (instFps > 0.0) {
                     trialFpsSum += instFps
                     trialFpsCount++
@@ -1629,6 +1672,8 @@ class NativeCameraPanoView(
             if (lgmdCnt > winLMax) winLMax = lgmdCnt
             if (ffiHold) winFfiHold++
             winPitchLast = pitchDeg
+            winRollLast = rollDeg
+            if (dtMs > 0.0) winDtMsLast = dtMs
             if (instFps > 0.0) {
                 winFpsSum += instFps
                 winFpsCount++
@@ -1644,6 +1689,8 @@ class NativeCameraPanoView(
                     put("l_max", winLMax)
                     put("ffi_hold_frames", winFfiHold)
                     put("pitch_deg", java.lang.String.format(java.util.Locale.US, "%.2f", winPitchLast).toDouble())
+                    put("roll_deg", java.lang.String.format(java.util.Locale.US, "%.2f", winRollLast).toDouble())
+                    put("dt_ms", java.lang.String.format(java.util.Locale.US, "%.2f", winDtMsLast).toDouble())
                     put("fps", java.lang.String.format(java.util.Locale.US, "%.2f", avgWinFps).toDouble())
                     put("thermal_status", thermal)
                 })

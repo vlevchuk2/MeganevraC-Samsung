@@ -260,6 +260,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         return JSONObject().apply {
             put("schema", "meganevra.phase0/1")
+            put("core_patches", JSONObject().apply {
+                put("module_mask_max", "0x7F")
+                put("estmd_flicker_corr_gate", true)
+                put("biophys_live_dt_ms", true)
+            })
             put("app_version", APP_VERSION)
             put("version_code", APP_VERSION_CODE)
             put("timestamp_utc_ms", System.currentTimeMillis())
